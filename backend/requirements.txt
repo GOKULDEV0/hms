@@ -1,0 +1,13 @@
+fastapi==0.165.2
+uvicorn[standard]==0.34.0
+sqlalchemy==2.0.36
+pydantic==2.10.4
+python-jose[cryptography]==3.3.0
+passlib[bcrypt]==1.7.4
+bcrypt==4.0.1
+python-multipart==0.0.20
+pywebview==6.2.1
+pythonnet==3.2.1
+
+# Build-time only (not needed to just run the app): pip install pyinstaller
+# pyinstaller==6.22.3

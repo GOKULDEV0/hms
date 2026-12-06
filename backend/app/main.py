@@ -1,0 +1,153 @@
+import os
+import sys
+
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from .database import Base, engine, SessionLocal
+from . import models
+from .security import hash_password
+from .routers import auth, houses, guests, bookings, billing, companies, employees, housekeeping, staff, inventory, maintenance, restaurant, reports, notifications, services
+
+Base.metadata.create_all(bind=engine)
+
+
+def _migrate_schema():
+    """Add columns introduced after the DB file was first created (no Alembic in this project)."""
+    with engine.connect() as conn:
+        guest_cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(guests)")}
+        if "company_id" not in guest_cols:
+            conn.exec_driver_sql("ALTER TABLE guests ADD COLUMN company_id INTEGER")
+        bill_cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(bills)")}
+        if "billed_to" not in bill_cols:
+            conn.exec_driver_sql("ALTER TABLE bills ADD COLUMN billed_to VARCHAR DEFAULT 'guest'")
+        attendance_cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(attendance)")}
+        if "hours_worked" not in attendance_cols:
+            conn.exec_driver_sql("ALTER TABLE attendance ADD COLUMN hours_worked FLOAT")
+        order_cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(restaurant_orders)")}
+        if "taken_by" not in order_cols:
+            conn.exec_driver_sql("ALTER TABLE restaurant_orders ADD COLUMN taken_by INTEGER")
+        asset_cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(assets)")}
+        if "warranty_number" not in asset_cols:
+            conn.exec_driver_sql("ALTER TABLE assets ADD COLUMN warranty_number VARCHAR")
+        if "serial_number" not in asset_cols:
+            conn.exec_driver_sql("ALTER TABLE assets ADD COLUMN serial_number VARCHAR")
+        if "purchase_price" not in asset_cols:
+            conn.exec_driver_sql("ALTER TABLE assets ADD COLUMN purchase_price FLOAT")
+        if "vendor_name" not in asset_cols:
+            conn.exec_driver_sql("ALTER TABLE assets ADD COLUMN vendor_name VARCHAR")
+        maint_cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(maintenance_requests)")}
+        if "asset_id" not in maint_cols:
+            conn.exec_driver_sql("ALTER TABLE maintenance_requests ADD COLUMN asset_id INTEGER")
+        house_cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(houses)")}
+        if "floor" not in house_cols:
+            conn.exec_driver_sql("ALTER TABLE houses ADD COLUMN floor VARCHAR")
+        if "building" not in house_cols:
+            conn.exec_driver_sql("ALTER TABLE houses ADD COLUMN building VARCHAR")
+        booking_cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(bookings)")}
+        if "price_per_night" not in booking_cols:
+            conn.exec_driver_sql("ALTER TABLE bookings ADD COLUMN price_per_night FLOAT")
+        if "stay_amount" not in booking_cols:
+            conn.exec_driver_sql("ALTER TABLE bookings ADD COLUMN stay_amount FLOAT")
+        if "group_code" not in booking_cols:
+            conn.exec_driver_sql("ALTER TABLE bookings ADD COLUMN group_code VARCHAR")
+        if "bill_mode" not in booking_cols:
+            conn.exec_driver_sql("ALTER TABLE bookings ADD COLUMN bill_mode VARCHAR")
+        space_cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(spaces)")}
+        if "service_types" not in space_cols:
+            conn.exec_driver_sql("ALTER TABLE spaces ADD COLUMN service_types TEXT")
+        bill_cols2 = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(bills)")}
+        if "restaurant_charges" not in bill_cols2:
+            conn.exec_driver_sql("ALTER TABLE bills ADD COLUMN restaurant_charges FLOAT DEFAULT 0")
+        stock_cols = {row[1]: row[3] for row in conn.exec_driver_sql("PRAGMA table_info(stock_transactions)")}
+        if stock_cols.get("item_id") == 1:
+            # SQLite cannot drop NOT NULL in place, so rebuild the table to allow general expenses (no product).
+            conn.exec_driver_sql("ALTER TABLE stock_transactions RENAME TO stock_transactions_old")
+            models.StockTransaction.__table__.create(bind=conn)
+            conn.exec_driver_sql(
+                "INSERT INTO stock_transactions (id, item_id, space_id, txn_type, qty, cost, note, created_at) "
+                "SELECT id, item_id, space_id, txn_type, qty, cost, note, created_at FROM stock_transactions_old"
+            )
+            conn.exec_driver_sql("DROP TABLE stock_transactions_old")
+        service_cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(service_logs)")}
+        if "assigned_to" not in service_cols:
+            conn.exec_driver_sql("ALTER TABLE service_logs ADD COLUMN assigned_to INTEGER REFERENCES employees(id)")
+        linen_cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(linen_logs)")}
+        if "assigned_to" not in linen_cols:
+            conn.exec_driver_sql("ALTER TABLE linen_logs ADD COLUMN assigned_to INTEGER REFERENCES employees(id)")
+        conn.commit()
+
+
+_migrate_schema()
+
+
+def _seed_admin_if_missing():
+    db = SessionLocal()
+    try:
+        if not db.query(models.User).filter(models.User.username == "admin").first():
+            db.add(models.User(
+                username="admin",
+                password_hash=hash_password("admin123"),
+                full_name="Owner / Admin",
+                role=models.UserRole.admin,
+            ))
+            db.commit()
+    finally:
+        db.close()
+
+
+_seed_admin_if_missing()
+
+app = FastAPI(title="Hotel Management System API")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+app.include_router(auth.router)
+app.include_router(houses.router)
+app.include_router(guests.router)
+app.include_router(companies.router)
+app.include_router(bookings.router)
+app.include_router(billing.router)
+app.include_router(employees.router)
+app.include_router(housekeeping.router)
+app.include_router(staff.router)
+app.include_router(inventory.router)
+app.include_router(maintenance.router)
+app.include_router(restaurant.router)
+app.include_router(reports.router)
+app.include_router(notifications.router)
+app.include_router(services.router)
+
+
+@app.get("/api/health")
+def health():
+    return {"status": "ok"}
+
+
+class SPAStaticFiles(StaticFiles):
+    """Serve the built React app, falling back to index.html for client-side routes."""
+
+    async def get_response(self, path: str, scope):
+        try:
+            return await super().get_response(path, scope)
+        except StarletteHTTPException as ex:
+            if ex.status_code == 404:
+                return await super().get_response("index.html", scope)
+            raise
+
+
+if getattr(sys, "frozen", False):
+    FRONTEND_DIST = os.path.join(sys._MEIPASS, "frontend_dist")
+else:
+    FRONTEND_DIST = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "frontend", "dist")
+
+if os.path.isdir(FRONTEND_DIST):
+    app.mount("/", SPAStaticFiles(directory=FRONTEND_DIST, html=True), name="frontend")
