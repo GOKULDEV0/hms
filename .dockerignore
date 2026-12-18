@@ -10,3 +10,6 @@ backend/*.spec
 backend/*.bat
 frontend/dist
 *.log
+.env
+.env.*
+.neon

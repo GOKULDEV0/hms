@@ -9,8 +9,17 @@ router = APIRouter(prefix="/api/employees", tags=["employees"])
 
 
 @router.get("", response_model=list[schemas.EmployeeOut])
-def list_employees(db: Session = Depends(get_db), _=Depends(get_current_user)):
-    return db.query(models.Employee).order_by(models.Employee.full_name).all()
+def list_employees(db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
+    employees = db.query(models.Employee).order_by(models.Employee.full_name).all()
+    if current_user.role in (models.UserRole.admin, models.UserRole.manager):
+        return employees
+    # Keep staff dropdowns working for all roles without leaking salary/phone PII.
+    return [
+        schemas.EmployeeOut(
+            id=e.id, full_name=e.full_name, role=e.role, phone=None, salary=None, joining_date=None
+        )
+        for e in employees
+    ]
 
 
 @router.post("", response_model=schemas.EmployeeOut)

@@ -1,5 +1,4 @@
 import json
-from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
@@ -8,12 +7,16 @@ from .. import models, schemas
 from ..database import get_db
 from ..deps import get_current_user
 from ..schemas import DEFAULT_CHECKLIST
+from ..timeutil import hotel_now
 
 router = APIRouter(prefix="/api/housekeeping", tags=["housekeeping"])
 
 
 def _task_to_out(task: models.HousekeepingTask) -> schemas.HousekeepingTaskOut:
-    checklist = json.loads(task.checklist_json) if task.checklist_json else []
+    try:
+        checklist = json.loads(task.checklist_json) if task.checklist_json else []
+    except (ValueError, TypeError):
+        checklist = []
     return schemas.HousekeepingTaskOut(
         id=task.id,
         space_id=task.space_id,
@@ -55,6 +58,7 @@ def create_task(payload: schemas.HousekeepingTaskCreate, db: Session = Depends(g
     space = db.query(models.Space).filter(models.Space.id == payload.space_id).first()
     if not space:
         raise HTTPException(status_code=404, detail="Room/space not found")
+    _check_employee(db, payload.assigned_to)
 
     labels = payload.checklist if payload.checklist else DEFAULT_CHECKLIST
     checklist = [{"label": label, "done": False} for label in labels]
@@ -64,6 +68,7 @@ def create_task(payload: schemas.HousekeepingTaskCreate, db: Session = Depends(g
         assigned_to=payload.assigned_to,
         checklist_json=json.dumps(checklist),
         notes=payload.notes,
+        created_at=hotel_now(),
     )
     db.add(task)
     db.commit()
@@ -87,7 +92,9 @@ def update_task(task_id: int, payload: schemas.HousekeepingTaskUpdate, db: Sessi
     if payload.status is not None:
         task.status = payload.status
         if payload.status == models.HousekeepingStatus.done:
-            task.completed_at = datetime.utcnow()
+            task.completed_at = hotel_now()
+        else:
+            task.completed_at = None
 
     db.commit()
     db.refresh(task)
@@ -127,7 +134,14 @@ def create_linen_log(payload: schemas.LinenLogCreate, db: Session = Depends(get_
     space = db.query(models.Space).filter(models.Space.id == payload.space_id).first()
     if not space:
         raise HTTPException(status_code=404, detail="Room/space not found")
-    log = models.LinenLog(space_id=payload.space_id, item=payload.item, qty_sent=payload.qty_sent)
+    item_name = (payload.item or "").strip()
+    if not item_name:
+        raise HTTPException(status_code=400, detail="Linen item name is required")
+    if payload.qty_sent <= 0:
+        raise HTTPException(status_code=400, detail="Quantity sent must be greater than zero")
+    log = models.LinenLog(
+        space_id=payload.space_id, item=item_name, qty_sent=payload.qty_sent, sent_at=hotel_now()
+    )
     db.add(log)
     db.commit()
     db.refresh(log)
@@ -139,8 +153,10 @@ def return_linen(log_id: int, payload: schemas.LinenReturn, db: Session = Depend
     log = db.query(models.LinenLog).filter(models.LinenLog.id == log_id).first()
     if not log:
         raise HTTPException(status_code=404, detail="Linen log not found")
+    if payload.qty_returned < 0 or payload.qty_returned > (log.qty_sent or 0):
+        raise HTTPException(status_code=400, detail=f"Returned quantity must be between 0 and {log.qty_sent or 0}")
     log.qty_returned = payload.qty_returned
-    log.returned_at = datetime.utcnow()
+    log.returned_at = hotel_now() if payload.qty_returned > 0 else None
     db.commit()
     db.refresh(log)
     return _linen_to_out(log)

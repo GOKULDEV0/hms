@@ -1,17 +1,28 @@
-from datetime import date as date_type, datetime
+from datetime import date as date_type
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from .. import models, schemas
 from ..database import get_db
-from ..deps import get_current_user
+from ..deps import get_current_user, require_roles
+from ..timeutil import hotel_now
 
 router = APIRouter(prefix="/api/staff", tags=["staff"])
 
+_STAFF_ADMIN_ROLES = require_roles("admin", "manager")
+
+
+def _validate_month(month: str) -> None:
+    try:
+        year, mon = map(int, month.split("-"))
+        date_type(year, mon, 1)
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=400, detail="month must be in YYYY-MM format")
+
 
 @router.get("/attendance", response_model=list[schemas.AttendanceOut])
-def list_attendance(on_date: date_type | None = None, db: Session = Depends(get_db), _=Depends(get_current_user)):
+def list_attendance(on_date: date_type | None = None, db: Session = Depends(get_db), _=Depends(_STAFF_ADMIN_ROLES)):
     query = db.query(models.Attendance)
     if on_date:
         query = query.filter(models.Attendance.date == on_date)
@@ -19,9 +30,15 @@ def list_attendance(on_date: date_type | None = None, db: Session = Depends(get_
 
 
 @router.post("/attendance", response_model=list[schemas.AttendanceOut])
-def mark_attendance(payload: schemas.AttendanceBulkCreate, db: Session = Depends(get_db), _=Depends(get_current_user)):
+def mark_attendance(payload: schemas.AttendanceBulkCreate, db: Session = Depends(get_db), _=Depends(_STAFF_ADMIN_ROLES)):
     results = []
     for entry in payload.entries:
+        if not db.query(models.Employee.id).filter(models.Employee.id == entry.employee_id).first():
+            raise HTTPException(status_code=404, detail=f"Employee {entry.employee_id} not found")
+        if entry.hours_worked is not None and entry.hours_worked < 0:
+            raise HTTPException(status_code=400, detail="hours_worked cannot be negative")
+        if entry.status == models.AttendanceStatus.hourly and not entry.hours_worked:
+            raise HTTPException(status_code=400, detail="Enter hours worked for hourly attendance")
         record = db.query(models.Attendance).filter(
             models.Attendance.employee_id == entry.employee_id,
             models.Attendance.date == payload.date,
@@ -43,22 +60,26 @@ def mark_attendance(payload: schemas.AttendanceBulkCreate, db: Session = Depends
 
 
 @router.get("/attendance/summary")
-def attendance_summary(month: str, db: Session = Depends(get_db), _=Depends(get_current_user)):
-    """month like '2026-12' -> per-employee present/absent/half_day counts."""
+def attendance_summary(month: str, db: Session = Depends(get_db), _=Depends(_STAFF_ADMIN_ROLES)):
+    """month like '2026-12' -> per-employee present/absent/half_day/hourly counts."""
+    _validate_month(month)
+    year, mon = map(int, month.split("-"))
+    start = date_type(year, mon, 1)
+    end = date_type(year + 1, 1, 1) if mon == 12 else date_type(year, mon + 1, 1)
     records = db.query(models.Attendance).filter(
-        models.Attendance.date.isnot(None)
+        models.Attendance.date >= start,
+        models.Attendance.date < end,
     ).all()
-    filtered = [r for r in records if r.date.strftime("%Y-%m") == month]
 
     summary: dict[int, dict[str, int]] = {}
-    for r in filtered:
+    for r in records:
         bucket = summary.setdefault(r.employee_id, {"present": 0, "absent": 0, "half_day": 0, "hourly": 0})
         bucket[r.status.value] += 1
     return summary
 
 
 @router.get("/salary-payments", response_model=list[schemas.SalaryPaymentOut])
-def list_salary_payments(employee_id: int | None = None, db: Session = Depends(get_db), _=Depends(get_current_user)):
+def list_salary_payments(employee_id: int | None = None, db: Session = Depends(get_db), _=Depends(_STAFF_ADMIN_ROLES)):
     query = db.query(models.SalaryPayment)
     if employee_id:
         query = query.filter(models.SalaryPayment.employee_id == employee_id)
@@ -66,8 +87,15 @@ def list_salary_payments(employee_id: int | None = None, db: Session = Depends(g
 
 
 @router.post("/salary-payments", response_model=schemas.SalaryPaymentOut)
-def create_salary_payment(payload: schemas.SalaryPaymentCreate, db: Session = Depends(get_db), _=Depends(get_current_user)):
-    payment = models.SalaryPayment(**payload.model_dump())
+def create_salary_payment(payload: schemas.SalaryPaymentCreate, db: Session = Depends(get_db), _=Depends(_STAFF_ADMIN_ROLES)):
+    _validate_month(payload.month)
+    if not db.query(models.Employee.id).filter(models.Employee.id == payload.employee_id).first():
+        raise HTTPException(status_code=404, detail="Employee not found")
+    if payload.amount <= 0:
+        raise HTTPException(status_code=400, detail="Payment amount must be greater than zero")
+    if payload.advance_deducted < 0:
+        raise HTTPException(status_code=400, detail="Advance deducted cannot be negative")
+    payment = models.SalaryPayment(**payload.model_dump(), paid_at=hotel_now())
     db.add(payment)
     db.commit()
     db.refresh(payment)

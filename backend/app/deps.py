@@ -23,7 +23,11 @@ def get_current_user(
     user_id = payload.get("sub")
     if user_id is None:
         raise credentials_error
-    user = db.query(models.User).filter(models.User.id == int(user_id)).first()
+    try:
+        uid = int(user_id)
+    except (TypeError, ValueError):
+        raise credentials_error
+    user = db.query(models.User).filter(models.User.id == uid).first()
     if not user or not user.is_active:
         raise credentials_error
     return user

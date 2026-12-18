@@ -6,10 +6,14 @@ from sqlalchemy import func
 
 from .. import models, schemas
 from ..database import get_db
-from ..deps import get_current_user
+from ..deps import require_roles
+from ..timeutil import hotel_today
 from .inventory import _current_stock, _item_to_out
 
 router = APIRouter(prefix="/api/reports", tags=["reports"])
+
+_OPS_REPORT_ROLES = require_roles("admin", "manager", "receptionist")
+_FINANCE_REPORT_ROLES = require_roles("admin", "manager")
 
 
 def _bookable_room_ids(db: Session, house_id: int | None = None):
@@ -30,8 +34,8 @@ def _room_ids_for_booking(db: Session, booking: models.Booking, house_room_ids: 
 
 
 @router.get("/dashboard", response_model=schemas.DashboardSummary)
-def dashboard_summary(db: Session = Depends(get_db), _=Depends(get_current_user)):
-    today = date.today()
+def dashboard_summary(db: Session = Depends(get_db), _=Depends(_OPS_REPORT_ROLES)):
+    today = hotel_today()
 
     checkins_today = db.query(models.Booking).filter(
         models.Booking.check_in_date == today,
@@ -54,8 +58,9 @@ def dashboard_summary(db: Session = Depends(get_db), _=Depends(get_current_user)
         for rid in _room_ids_for_booking(db, b, house_room_ids):
             occupied.add(rid)
 
-    pending_dues_total = db.query(func.coalesce(func.sum(models.Bill.balance_due), 0)).filter(
-        models.Bill.balance_due > 0
+    pending_dues_total = db.query(func.coalesce(func.sum(models.Bill.balance_due), 0)).join(models.Booking).filter(
+        models.Bill.balance_due > 0,
+        models.Booking.status != models.BookingStatus.cancelled,
     ).scalar()
 
     items = db.query(models.InventoryItem).all()
@@ -69,7 +74,7 @@ def dashboard_summary(db: Session = Depends(get_db), _=Depends(get_current_user)
     ).all()
     pending_maintenance = len(open_maintenance_requests)
     open_restaurant_orders = db.query(models.RestaurantOrder).filter(
-        models.RestaurantOrder.status != "closed"
+        models.RestaurantOrder.status == "open"
     ).count()
 
     month_start = today.replace(day=1)
@@ -109,10 +114,10 @@ def dashboard_summary(db: Session = Depends(get_db), _=Depends(get_current_user)
         ).all()
         present = sum(1 for a in attendance if a.status == models.AttendanceStatus.present)
         half_day = sum(1 for a in attendance if a.status == models.AttendanceStatus.half_day)
-        hourly = sum(1 for a in attendance if a.status == models.AttendanceStatus.hourly)
+        hours_total = sum((a.hours_worked or 0) for a in attendance if a.status == models.AttendanceStatus.hourly)
         days_in_month = (month_end_exclusive - month_start).days
         per_day = (emp.salary or 0) / days_in_month if days_in_month else 0
-        calculated_amount = per_day * (present + hourly + half_day * 0.5)
+        calculated_amount = per_day * (present + half_day * 0.5 + (hours_total / 8.0))
         payroll_pending_month += max(round(calculated_amount - paid, 2), 0)
 
     total_guests = db.query(models.Guest).count()
@@ -127,7 +132,7 @@ def dashboard_summary(db: Session = Depends(get_db), _=Depends(get_current_user)
         models.Bill.billed_to == models.BillTo.company,
         models.Booking.check_out_date >= month_start,
         models.Booking.check_out_date < month_end_exclusive,
-        models.Booking.status != models.BookingStatus.cancelled,
+        models.Booking.status.in_([models.BookingStatus.checked_in, models.BookingStatus.checked_out]),
     ).all()
     for b in company_bookings:
         bill = db.query(models.Bill).filter(models.Bill.booking_id == b.id).first()
@@ -205,7 +210,7 @@ def occupancy_report(
     from_date: date,
     to_date: date,
     db: Session = Depends(get_db),
-    _=Depends(get_current_user),
+    _=Depends(_OPS_REPORT_ROLES),
 ):
     if to_date < from_date:
         raise HTTPException(status_code=400, detail="to_date must be on or after from_date")
@@ -237,7 +242,9 @@ def occupancy_report(
             overlap_start = max(b.check_in_date, from_date)
             overlap_end = min(b.check_out_date, to_date_exclusive)
             nights = max((overlap_end - overlap_start).days, 0)
-            room_n = room_count if b.booking_type == models.BookingType.whole_house else len(b.spaces)
+            room_n = room_count if b.booking_type == models.BookingType.whole_house else len(
+                [bs for bs in b.spaces if bs.space_id in set(house_room_ids.get(house.id, []))]
+            )
             booked += nights * room_n
         pct = round(booked / possible * 100, 1) if possible else 0.0
         result.append(schemas.HouseOccupancy(
@@ -262,15 +269,16 @@ def daily_report(
     from_date: date,
     to_date: date,
     db: Session = Depends(get_db),
-    _=Depends(get_current_user),
+    _=Depends(_OPS_REPORT_ROLES),
 ):
     """Per-day occupied rooms (all houses) and payments received, for the charts and CSV export."""
     if to_date < from_date:
         raise HTTPException(status_code=400, detail="to_date must be on or after from_date")
-    total_rooms = len(_bookable_room_ids(db))
-    houses = {h.id: h for h in db.query(models.House).all()}
+    rooms = _bookable_room_ids(db)
+    total_rooms = len(rooms)
+    bookable_ids = {room_id for room_id, _ in rooms}
     rooms_per_house: dict[int, int] = {}
-    for _room_id, house_id in _bookable_room_ids(db):
+    for _room_id, house_id in rooms:
         rooms_per_house[house_id] = rooms_per_house.get(house_id, 0) + 1
 
     bookings = db.query(models.Booking).filter(
@@ -298,7 +306,7 @@ def daily_report(
             if b.booking_type == models.BookingType.whole_house:
                 occupied += rooms_per_house.get(b.house_id, 0)
             else:
-                occupied += len(b.spaces)
+                occupied += len([bs for bs in b.spaces if bs.space_id in bookable_ids])
         pct = round(occupied / total_rooms * 100, 1) if total_rooms else 0.0
         days.append({
             "date": current.isoformat(),
@@ -316,7 +324,7 @@ def revenue_report(
     from_date: date,
     to_date: date,
     db: Session = Depends(get_db),
-    _=Depends(get_current_user),
+    _=Depends(_FINANCE_REPORT_ROLES),
 ):
     if to_date < from_date:
         raise HTTPException(status_code=400, detail="to_date must be on or after from_date")
@@ -325,7 +333,7 @@ def revenue_report(
     bookings = db.query(models.Booking).filter(
         models.Booking.check_out_date >= from_date,
         models.Booking.check_out_date <= to_date,
-        models.Booking.status != models.BookingStatus.cancelled,
+        models.Booking.status.in_([models.BookingStatus.checked_in, models.BookingStatus.checked_out]),
     ).all()
 
     houses_map: dict[int, schemas.HouseRevenue] = {}
@@ -348,8 +356,9 @@ def revenue_report(
         models.Payment.paid_at < datetime.combine(to_date_exclusive, datetime.min.time()),
     ).scalar()
 
-    outstanding_dues = db.query(func.coalesce(func.sum(models.Bill.balance_due), 0)).filter(
-        models.Bill.balance_due > 0
+    outstanding_dues = db.query(func.coalesce(func.sum(models.Bill.balance_due), 0)).join(models.Booking).filter(
+        models.Bill.balance_due > 0,
+        models.Booking.status != models.BookingStatus.cancelled,
     ).scalar()
 
     return schemas.RevenueReport(
@@ -363,7 +372,7 @@ def revenue_report(
 
 
 @router.get("/payroll", response_model=schemas.PayrollReport)
-def payroll_report(month: str, db: Session = Depends(get_db), _=Depends(get_current_user)):
+def payroll_report(month: str, db: Session = Depends(get_db), _=Depends(_FINANCE_REPORT_ROLES)):
     try:
         year, mon = map(int, month.split("-"))
         start = date(year, mon, 1)
@@ -392,7 +401,7 @@ def payroll_report(month: str, db: Session = Depends(get_db), _=Depends(get_curr
 
         days_in_month = (end - start).days
         per_day = (emp.salary or 0) / days_in_month if days_in_month else 0
-        worked_units = present + hourly + half_day * 0.5
+        worked_units = present + half_day * 0.5 + (hours_total / 8.0)
         calculated_amount = round(per_day * worked_units, 2)
 
         result.append(schemas.EmployeePayroll(
@@ -419,7 +428,7 @@ def inventory_report(
     from_date: date | None = None,
     to_date: date | None = None,
     db: Session = Depends(get_db),
-    _=Depends(get_current_user),
+    _=Depends(_OPS_REPORT_ROLES),
 ):
     items = db.query(models.InventoryItem).order_by(models.InventoryItem.name).all()
     low_stock = [_item_to_out(db, i) for i in items]
@@ -434,9 +443,11 @@ def inventory_report(
 
     purchase_cost = sum((t.cost or 0) for t in txns if t.txn_type == models.StockTxnType.purchase)
     consumption_cost = sum((t.cost or 0) for t in txns if t.txn_type == models.StockTxnType.consumption)
+    expense_cost = sum((t.cost or 0) for t in txns if t.txn_type == models.StockTxnType.expense)
 
     return schemas.InventoryReport(
         low_stock_items=low_stock,
         purchase_cost=round(purchase_cost, 2),
         consumption_cost=round(consumption_cost, 2),
+        expense_cost=round(expense_cost, 2),
     )

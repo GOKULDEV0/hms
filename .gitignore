@@ -8,3 +8,7 @@ frontend/dist/
 backend/dist/
 backend/build/
 *.log
+.env
+.env.*
+.neon
+node_modules/

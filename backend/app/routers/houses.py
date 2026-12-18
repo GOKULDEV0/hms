@@ -3,7 +3,7 @@ from sqlalchemy.orm import Session
 
 from .. import models, schemas
 from ..database import get_db
-from ..deps import require_roles
+from ..deps import get_current_user, require_roles
 
 router = APIRouter(prefix="/api/houses", tags=["houses"])
 
@@ -51,7 +51,21 @@ def _drop_orphan_attached(db: Session, bath: models.Space | None):
     db.flush()
     still_used = db.query(models.Space).filter(models.Space.parent_space_id == bath.id).count()
     if not still_used:
+        _clear_space_dependents(db, [bath.id])
         db.delete(bath)
+
+
+def _clear_space_dependents(db: Session, space_ids: list[int]):
+    """Remove child rows referencing these spaces so deletes satisfy Postgres foreign keys."""
+    if not space_ids:
+        return
+    db.query(models.BookingSpace).filter(models.BookingSpace.space_id.in_(space_ids)).delete(synchronize_session=False)
+    db.query(models.HousekeepingTask).filter(models.HousekeepingTask.space_id.in_(space_ids)).delete(synchronize_session=False)
+    db.query(models.LinenLog).filter(models.LinenLog.space_id.in_(space_ids)).delete(synchronize_session=False)
+    db.query(models.MaintenanceRequest).filter(models.MaintenanceRequest.space_id.in_(space_ids)).delete(synchronize_session=False)
+    db.query(models.Asset).filter(models.Asset.space_id.in_(space_ids)).delete(synchronize_session=False)
+    db.query(models.StockTransaction).filter(models.StockTransaction.space_id.in_(space_ids)).delete(synchronize_session=False)
+    db.query(models.ServiceLog).filter(models.ServiceLog.space_id.in_(space_ids)).delete(synchronize_session=False)
 
 
 def _join_services(services: list[str] | None) -> str | None:
@@ -72,7 +86,7 @@ def _create_space(db: Session, house_id: int, data: dict) -> models.Space:
 
 
 @router.get("", response_model=list[schemas.HouseOut])
-def list_houses(db: Session = Depends(get_db)):
+def list_houses(db: Session = Depends(get_db), _=Depends(get_current_user)):
     return db.query(models.House).order_by(models.House.id).all()
 
 
@@ -113,6 +127,9 @@ def delete_house(
         )
 
     for booking in bookings:
+        db.query(models.GuestFeedback).filter(models.GuestFeedback.booking_id == booking.id).delete(synchronize_session=False)
+        db.query(models.ServiceLog).filter(models.ServiceLog.booking_id == booking.id).delete(synchronize_session=False)
+        db.query(models.BookingSpace).filter(models.BookingSpace.booking_id == booking.id).delete(synchronize_session=False)
         if booking.bill:
             db.query(models.Payment).filter(models.Payment.bill_id == booking.bill.id).delete(synchronize_session=False)
             db.delete(booking.bill)
@@ -120,15 +137,11 @@ def delete_house(
             db.query(models.RestaurantOrderItem).filter(models.RestaurantOrderItem.order_id == order.id).delete(synchronize_session=False)
             db.delete(order)
         db.delete(booking)
+    db.flush()
 
+    db.query(models.CompanyRate).filter(models.CompanyRate.house_id == house_id).delete(synchronize_session=False)
     space_ids = [s.id for s in house.spaces]
-    if space_ids:
-        db.query(models.BookingSpace).filter(models.BookingSpace.space_id.in_(space_ids)).delete(synchronize_session=False)
-        db.query(models.HousekeepingTask).filter(models.HousekeepingTask.space_id.in_(space_ids)).delete(synchronize_session=False)
-        db.query(models.MaintenanceRequest).filter(models.MaintenanceRequest.space_id.in_(space_ids)).delete(synchronize_session=False)
-        db.query(models.Asset).filter(models.Asset.space_id.in_(space_ids)).delete(synchronize_session=False)
-        db.query(models.StockTransaction).filter(models.StockTransaction.space_id.in_(space_ids)).delete(synchronize_session=False)
-        db.query(models.ServiceLog).filter(models.ServiceLog.space_id.in_(space_ids)).delete(synchronize_session=False)
+    _clear_space_dependents(db, space_ids)
 
     db.delete(house)  # cascades to Space rows via relationship
     db.commit()
@@ -136,7 +149,7 @@ def delete_house(
 
 
 @router.get("/{house_id}", response_model=schemas.HouseOut)
-def get_house(house_id: int, db: Session = Depends(get_db)):
+def get_house(house_id: int, db: Session = Depends(get_db), _=Depends(get_current_user)):
     house = db.query(models.House).filter(models.House.id == house_id).first()
     if not house:
         raise HTTPException(status_code=404, detail="House not found")
@@ -160,7 +173,7 @@ def add_space(
 
 
 @router.get("/{house_id}/spaces", response_model=list[schemas.SpaceOut])
-def list_spaces(house_id: int, db: Session = Depends(get_db)):
+def list_spaces(house_id: int, db: Session = Depends(get_db), _=Depends(get_current_user)):
     return db.query(models.Space).filter(models.Space.house_id == house_id).all()
 
 
@@ -215,7 +228,7 @@ def delete_space(
     db.query(models.Space).filter(models.Space.parent_space_id == space_id).update(
         {"parent_space_id": None}, synchronize_session=False
     )
-    db.query(models.ServiceLog).filter(models.ServiceLog.space_id == space_id).delete(synchronize_session=False)
+    _clear_space_dependents(db, [space_id])
     db.delete(space)
     _drop_orphan_attached(db, old_bath)
     db.commit()

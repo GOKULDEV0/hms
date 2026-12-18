@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
+import { AlertCircle, X } from "lucide-react";
 import { errorMessage } from "../utils/errors";
 
-// Shows a dismissable message for failures that no page caught itself
-// (for example a list that fails to load). Listens for unhandled promise rejections.
+// Shows a dismissable message for failures that no page caught itself.
 export default function ErrorToast() {
   const [message, setMessage] = useState("");
 
@@ -23,8 +23,11 @@ export default function ErrorToast() {
   if (!message) return null;
   return (
     <div className="app-toast" role="alert">
-      <span>{message}</span>
-      <button type="button" className="link-btn" onClick={() => setMessage("")} aria-label="Dismiss">×</button>
+      <AlertCircle size={18} style={{ flexShrink: 0 }} />
+      <span style={{ flex: 1, fontSize: 13 }}>{message}</span>
+      <button type="button" className="link-btn" onClick={() => setMessage("")} aria-label="Dismiss">
+        <X size={16} />
+      </button>
     </div>
   );
 }

@@ -334,6 +334,14 @@ export default function FrontDesk() {
       setError("Enter the guest's name");
       return;
     }
+    if (!form.check_in_date || !form.check_out_date || form.check_out_date <= form.check_in_date) {
+      setError("Choose a check-out date after check-in");
+      return;
+    }
+    if (form.space_ids.length === 0) {
+      setError("Select at least one room");
+      return;
+    }
     try {
       const guestPayload = {
         ...guestForm,

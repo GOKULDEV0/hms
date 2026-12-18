@@ -5,7 +5,7 @@ import StatusBadge from "../components/StatusBadge";
 import CustomDropdown from "../components/CustomDropdown";
 import CalendarPicker from "../components/CalendarPicker";
 import PageTitle from "../components/PageTitle";
-import { money } from "../utils/format";
+import { money, escapeHtml } from "../utils/format";
 import { errorMessage } from "../utils/errors";
 
 const ATT_OPTIONS = [
@@ -458,18 +458,23 @@ function PayrollTab({ employees }) {
       setError("Allow pop-ups to print the payslip");
       return;
     }
+    const safeName = escapeHtml(row.full_name);
+    const safeRole = escapeHtml(row.role);
+    const safeMonth = escapeHtml(month);
+    const safePhone = escapeHtml(emp?.phone || "-");
+    const safeSalary = row.salary != null ? escapeHtml(money(row.salary)) : "not set";
     win.document.write(`
-      <html><head><title>Payslip - ${row.full_name} - ${month}</title></head>
+      <html><head><title>Payslip - ${safeName} - ${safeMonth}</title></head>
       <body style="font-family: system-ui, sans-serif; padding: 24px;">
-        <h2>Payslip &mdash; ${month}</h2>
-        <p><strong>${row.full_name}</strong> (${row.role})</p>
+        <h2>Payslip &mdash; ${safeMonth}</h2>
+        <p><strong>${safeName}</strong> (${safeRole})</p>
         <hr/>
-        <p>Monthly salary on file: ${row.salary ?? "not set"}</p>
-        <p>Present: ${row.days_present} &nbsp; Half-day: ${row.days_half_day} &nbsp; Hourly: ${row.days_hourly} (${row.hours_worked_total} hrs) &nbsp; Absent: ${row.days_absent}</p>
-        <p>Calculated payable: <strong>${row.calculated_amount}</strong></p>
-        <p>Paid this month: ${row.paid_this_month}</p>
-        <p>Balance: <strong>${row.balance}</strong></p>
-        <p style="color:#888;font-size:12px;">Phone: ${emp?.phone || "-"}</p>
+        <p>Monthly salary on file: ${safeSalary}</p>
+        <p>Present: ${Number(row.days_present || 0)} &nbsp; Half-day: ${Number(row.days_half_day || 0)} &nbsp; Hourly: ${Number(row.days_hourly || 0)} (${Number(row.hours_worked_total || 0)} hrs) &nbsp; Absent: ${Number(row.days_absent || 0)}</p>
+        <p>Calculated payable: <strong>${escapeHtml(money(row.calculated_amount))}</strong></p>
+        <p>Paid this month: ${escapeHtml(money(row.paid_this_month))}</p>
+        <p>Balance: <strong>${escapeHtml(money(row.balance))}</strong></p>
+        <p style="color:#888;font-size:12px;">Phone: ${safePhone}</p>
       </body></html>
     `);
     win.document.close();

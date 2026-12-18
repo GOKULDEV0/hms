@@ -1,78 +1,212 @@
 import { useEffect, useState } from "react";
-import { NavLink, Outlet, useNavigate } from "react-router-dom";
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import {
+  BarChart3,
+  BedDouble,
+  Briefcase,
+  Building2,
+  CalendarCheck,
+  ChevronsLeft,
+  ChevronsRight,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  Moon,
+  Package,
+  Plus,
+  Receipt,
+  Sparkles,
+  Sun,
+  Users,
+  UtensilsCrossed,
+  Wrench,
+  X,
+} from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import NotificationBell from "../components/NotificationBell";
 import ErrorToast from "../components/ErrorToast";
 
-const NAV_ITEMS = [
-  { to: "/", label: "Dashboard", abbr: "DB", end: true },
-  { to: "/houses", label: "Houses & Rooms", abbr: "HR" },
-  { to: "/front-desk", label: "Front Desk", abbr: "FD" },
-  { to: "/guests", label: "Guests", abbr: "GS" },
-  { to: "/companies", label: "Companies", abbr: "CO" },
-  { to: "/billing", label: "Billing", abbr: "BL" },
-  { to: "/housekeeping", label: "Housekeeping", abbr: "HK" },
-  { to: "/staff", label: "Staff", abbr: "ST" },
-  { to: "/inventory", label: "Inventory", abbr: "IN" },
-  { to: "/maintenance", label: "Maintenance", abbr: "MT" },
-  { to: "/restaurant", label: "Restaurant", abbr: "RS" },
-  { to: "/reports", label: "Reports", abbr: "RP" },
+const NAV_GROUPS = [
+  {
+    label: "Overview",
+    items: [
+      { to: "/", label: "Dashboard", icon: LayoutDashboard, end: true, roles: ["admin", "manager", "receptionist"] },
+    ],
+  },
+  {
+    label: "Operations",
+    items: [
+      { to: "/front-desk", label: "Front Desk", icon: CalendarCheck, roles: ["admin", "manager", "receptionist"] },
+      { to: "/housekeeping", label: "Housekeeping", icon: Sparkles },
+      { to: "/maintenance", label: "Maintenance", icon: Wrench },
+      { to: "/restaurant", label: "Restaurant", icon: UtensilsCrossed, roles: ["admin", "manager", "receptionist"] },
+    ],
+  },
+  {
+    label: "Directory",
+    items: [
+      { to: "/guests", label: "Guests", icon: Users, roles: ["admin", "manager", "receptionist"] },
+      { to: "/companies", label: "Companies", icon: Briefcase, roles: ["admin", "manager", "receptionist"] },
+    ],
+  },
+  {
+    label: "Finance & Stock",
+    items: [
+      { to: "/billing", label: "Billing", icon: Receipt, roles: ["admin", "manager", "receptionist"] },
+      { to: "/inventory", label: "Inventory", icon: Package },
+      { to: "/reports", label: "Reports", icon: BarChart3, roles: ["admin", "manager", "receptionist"] },
+    ],
+  },
+  {
+    label: "Property",
+    items: [
+      { to: "/houses", label: "Houses & Rooms", icon: Building2 },
+      { to: "/staff", label: "Staff & Payroll", icon: BedDouble, roles: ["admin", "manager"] },
+    ],
+  },
 ];
 
 const SIDEBAR_KEY = "sidebarCollapsed";
+const THEME_KEY = "hmsTheme";
 
 export default function DashboardLayout() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem(SIDEBAR_KEY) === "1");
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [theme, setTheme] = useState(() => localStorage.getItem(THEME_KEY) || "light");
 
   useEffect(() => {
     localStorage.setItem(SIDEBAR_KEY, collapsed ? "1" : "0");
   }, [collapsed]);
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+    localStorage.setItem(THEME_KEY, theme);
+  }, [theme]);
+
+  useEffect(() => {
+    setMobileOpen(false);
+  }, [location.pathname]);
 
   function handleLogout() {
     logout();
     navigate("/login");
   }
 
+  const role = user?.role || "";
+  const initials = (user?.full_name || user?.username || "U")
+    .split(/\s+/)
+    .map((p) => p[0])
+    .slice(0, 2)
+    .join("")
+    .toUpperCase();
+
+  const canBook = ["admin", "manager", "receptionist"].includes(role);
+
   return (
-    <div className={`app-shell${collapsed ? " sidebar-collapsed" : ""}`}>
-      <aside className="sidebar">
+    <div className={`app-shell${collapsed ? " sidebar-collapsed" : ""}${mobileOpen ? " mobile-nav-open" : ""}`}>
+      <div className="sidebar-backdrop" onClick={() => setMobileOpen(false)} aria-hidden="true" />
+      <aside className="sidebar" aria-label="Main navigation">
         <div className="sidebar-head">
-          <h2>HMS</h2>
-          <button type="button" className="sidebar-toggle"
+          <NavLink to="/" className="brand-lockup">
+            <span className="brand-mark" aria-hidden="true">
+              <Building2 size={18} strokeWidth={2.2} />
+            </span>
+            <span className="brand-text">
+              <span className="brand-name">Rockfort</span>
+              <span className="brand-sub">Hotel Suite</span>
+            </span>
+          </NavLink>
+          <button
+            type="button"
+            className="sidebar-toggle"
             aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
             title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-            onClick={() => setCollapsed((c) => !c)}>
-            {collapsed ? "»" : "«"}
+            onClick={() => (mobileOpen ? setMobileOpen(false) : setCollapsed((c) => !c))}
+          >
+            {mobileOpen ? <X size={16} /> : collapsed ? <ChevronsRight size={16} /> : <ChevronsLeft size={16} />}
           </button>
         </div>
+
         <nav>
-          {NAV_ITEMS.map((item) => (
-            <NavLink key={item.to} to={item.to} end={item.end} title={item.label}>
-              <span className="nav-abbr" aria-hidden="true">{item.abbr}</span>
-              <span className="nav-label">{item.label}</span>
-            </NavLink>
-          ))}
+          {NAV_GROUPS.map((group) => {
+            const visible = group.items.filter((item) => !item.roles || item.roles.includes(role));
+            if (visible.length === 0) return null;
+            return (
+              <div className="nav-group" key={group.label}>
+                <div className="nav-group-label">{group.label}</div>
+                {visible.map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <NavLink key={item.to} to={item.to} end={item.end} title={item.label}>
+                      <span className="nav-icon" aria-hidden="true">
+                        <Icon size={17} strokeWidth={1.9} />
+                      </span>
+                      <span className="nav-label">{item.label}</span>
+                    </NavLink>
+                  );
+                })}
+              </div>
+            );
+          })}
         </nav>
+
         <div className="sidebar-footer">
-          <div className="sidebar-section">Tools</div>
           <NotificationBell variant="sidebar" />
-          <button type="button" className="sidebar-tool" title="Logout" onClick={handleLogout}>
-            <span className="nav-abbr" aria-hidden="true">OUT</span>
-            <span className="nav-label">Logout</span>
+          <button
+            type="button"
+            className="sidebar-tool"
+            title={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+            onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+          >
+            <span className="nav-abbr" aria-hidden="true">
+              {theme === "dark" ? <Sun size={17} /> : <Moon size={17} />}
+            </span>
+            <span className="nav-label">{theme === "dark" ? "Light Mode" : "Dark Mode"}</span>
           </button>
-          <div className="sidebar-status" title={`${user?.full_name || ""} (${user?.role || ""})`}>
-            <span className="sidebar-status-dot" aria-hidden="true" />
-            <span className="nav-label">HMS v1.0</span>
+          <button type="button" className="sidebar-tool" title="Sign out" onClick={handleLogout}>
+            <span className="nav-abbr" aria-hidden="true">
+              <LogOut size={17} />
+            </span>
+            <span className="nav-label">Sign out</span>
+          </button>
+          <div className="sidebar-user" title={`${user?.full_name || ""} (${role})`}>
+            <span className="sidebar-avatar" aria-hidden="true">{initials}</span>
+            <div className="sidebar-user-meta">
+              <span className="sidebar-user-name">{user?.full_name || user?.username}</span>
+              <span className="sidebar-user-role">{role}</span>
+            </div>
           </div>
         </div>
       </aside>
+
       <main className="main-area">
-        <div className="topbar">
-          <div id="topbar-actions" className="topbar-actions" />
+        <header className="topbar">
+          <div className="topbar-left">
+            <button
+              type="button"
+              className="icon-btn mobile-menu-btn"
+              aria-label="Open menu"
+              onClick={() => setMobileOpen(true)}
+            >
+              <Menu size={18} />
+            </button>
+            <div id="topbar-actions" className="topbar-actions" />
+          </div>
+          <div className="topbar-right">
+            {canBook && location.pathname !== "/front-desk" && (
+              <button type="button" onClick={() => navigate("/front-desk")} title="Open Front Desk">
+                <Plus size={15} />
+                <span>New Booking</span>
+              </button>
+            )}
+          </div>
+        </header>
+        <div className="page-viewport">
+          <Outlet />
         </div>
-        <Outlet />
       </main>
       <ErrorToast />
     </div>

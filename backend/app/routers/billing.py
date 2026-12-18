@@ -3,21 +3,29 @@ from sqlalchemy.orm import Session
 
 from .. import models, schemas
 from ..database import get_db
-from ..deps import get_current_user
+from ..deps import require_roles
 from ..billing_logic import recompute_bill, bill_for_booking
+from ..timeutil import hotel_now
 
 router = APIRouter(prefix="/api/bills", tags=["billing"])
 
+_BILLING_ROLES = require_roles("admin", "manager", "receptionist")
 
-def _get_bill_for_booking(db: Session, booking_id: int) -> models.Bill:
-    bill = db.query(models.Bill).filter(models.Bill.booking_id == booking_id).first()
+
+def _get_bill_for_booking(db: Session, booking_id: int, lock: bool = False) -> models.Bill:
+    booking = db.query(models.Booking).filter(models.Booking.id == booking_id).first()
+    if not booking:
+        raise HTTPException(status_code=404, detail="Booking not found")
+    bill = bill_for_booking(db, booking)
     if not bill:
         raise HTTPException(status_code=404, detail="Bill not found for this booking")
+    if lock:
+        bill = db.query(models.Bill).filter(models.Bill.id == bill.id).with_for_update().first()
     return bill
 
 
 @router.get("", response_model=list[schemas.BillSummaryOut])
-def list_bills(status: str | None = None, db: Session = Depends(get_db), _=Depends(get_current_user)):
+def list_bills(status: str | None = None, db: Session = Depends(get_db), _=Depends(_BILLING_ROLES)):
     query = db.query(models.Bill)
     if status:
         query = query.filter(models.Bill.status == status)
@@ -26,6 +34,8 @@ def list_bills(status: str | None = None, db: Session = Depends(get_db), _=Depen
     result = []
     for bill in bills:
         booking = bill.booking
+        if status in ("due", "partial") and booking.status == models.BookingStatus.cancelled and not bill.is_group_bill:
+            continue
         result.append(schemas.BillSummaryOut(
             bill_id=bill.id,
             booking_id=booking.id,
@@ -44,12 +54,12 @@ def list_bills(status: str | None = None, db: Session = Depends(get_db), _=Depen
 
 
 @router.get("/booking/{booking_id}", response_model=schemas.BillOut)
-def get_bill(booking_id: int, db: Session = Depends(get_db), _=Depends(get_current_user)):
+def get_bill(booking_id: int, db: Session = Depends(get_db), _=Depends(_BILLING_ROLES)):
     return _get_bill_for_booking(db, booking_id)
 
 
 @router.get("/booking/{booking_id}/room-service", response_model=list[schemas.OrderOut])
-def room_service_orders(booking_id: int, db: Session = Depends(get_db), _=Depends(get_current_user)):
+def room_service_orders(booking_id: int, db: Session = Depends(get_db), _=Depends(_BILLING_ROLES)):
     """Restaurant orders charged to this bill (all rooms of a unified group share one bill)."""
     from .restaurant import _order_to_out
 
@@ -72,11 +82,25 @@ def room_service_orders(booking_id: int, db: Session = Depends(get_db), _=Depend
 
 
 @router.put("/booking/{booking_id}", response_model=schemas.BillOut)
-def update_bill(booking_id: int, payload: schemas.BillUpdate, db: Session = Depends(get_db), _=Depends(get_current_user)):
-    bill = _get_bill_for_booking(db, booking_id)
+def update_bill(booking_id: int, payload: schemas.BillUpdate, db: Session = Depends(get_db), _=Depends(_BILLING_ROLES)):
+    bill = _get_bill_for_booking(db, booking_id, lock=True)
     data = payload.model_dump(exclude_unset=True)
-    if data.get("billed_to") == models.BillTo.company and not bill.booking.guest.company_id:
-        raise HTTPException(status_code=400, detail="This guest has no company on file to bill")
+    if "billed_to" in data:
+        if data["billed_to"] is None:
+            raise HTTPException(status_code=400, detail="billed_to cannot be empty")
+        if data["billed_to"] == models.BillTo.company and not bill.booking.guest.company_id:
+            raise HTTPException(status_code=400, detail="This guest has no company on file to bill")
+    for numeric_field in ("extra_charges", "discount_amount", "advance_paid"):
+        if numeric_field in data:
+            val = 0.0 if data[numeric_field] is None else data[numeric_field]
+            if val < 0:
+                raise HTTPException(status_code=400, detail=f"{numeric_field} cannot be negative")
+            data[numeric_field] = round(val, 2)
+    if "tax_percent" in data:
+        tax = 0.0 if data["tax_percent"] is None else data["tax_percent"]
+        if tax < 0 or tax > 100:
+            raise HTTPException(status_code=400, detail="tax_percent must be between 0 and 100")
+        data["tax_percent"] = round(tax, 2)
     room_charges = data.pop("room_charges", None)
     if room_charges is not None:
         if bill.is_group_bill:
@@ -96,11 +120,25 @@ def update_bill(booking_id: int, payload: schemas.BillUpdate, db: Session = Depe
 
 
 @router.post("/booking/{booking_id}/payments", response_model=schemas.BillOut)
-def add_payment(booking_id: int, payload: schemas.PaymentCreate, db: Session = Depends(get_db), _=Depends(get_current_user)):
-    bill = _get_bill_for_booking(db, booking_id)
+def add_payment(booking_id: int, payload: schemas.PaymentCreate, db: Session = Depends(get_db), _=Depends(_BILLING_ROLES)):
+    bill = _get_bill_for_booking(db, booking_id, lock=True)
     if payload.amount <= 0:
         raise HTTPException(status_code=400, detail="Payment amount must be greater than zero")
-    payment = models.Payment(bill_id=bill.id, amount=payload.amount, mode=payload.mode, reference=payload.reference)
+    recompute_bill(db, bill, bill.booking, refresh_room_charges=False)
+    if bill.balance_due <= 0:
+        raise HTTPException(status_code=400, detail="This bill is already fully paid")
+    if payload.amount > bill.balance_due + 0.01:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Payment exceeds balance due (₹{bill.balance_due:.2f})",
+        )
+    payment = models.Payment(
+        bill_id=bill.id,
+        amount=round(payload.amount, 2),
+        mode=payload.mode,
+        reference=payload.reference,
+        paid_at=hotel_now(),
+    )
     db.add(payment)
     db.flush()
     db.refresh(bill)

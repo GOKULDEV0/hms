@@ -3,7 +3,7 @@ import client from "../api/client";
 import PageTitle from "../components/PageTitle";
 import useEscapeKey from "../hooks/useEscapeKey";
 import StatusBadge from "../components/StatusBadge";
-import { money } from "../utils/format";
+import { money, localDateISO } from "../utils/format";
 import { errorMessage } from "../utils/errors";
 
 const EMPTY_FORM = {
@@ -238,7 +238,7 @@ export default function Companies() {
     const sheet = XLSX.utils.json_to_sheet(rows);
     const book = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(book, sheet, "Companies");
-    XLSX.writeFile(book, `companies_${new Date().toISOString().slice(0, 10)}.xlsx`);
+    XLSX.writeFile(book, `companies_${localDateISO()}.xlsx`);
   }
 
   function companyFormFields(onSubmit, submitLabel, onCancel) {

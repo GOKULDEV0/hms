@@ -5,7 +5,7 @@ import useEscapeKey from "../hooks/useEscapeKey";
 import CustomDropdown from "../components/CustomDropdown";
 import { PRESET_PROOF_TYPES } from "../constants";
 import StatusBadge from "../components/StatusBadge";
-import { money } from "../utils/format";
+import { money, localDateISO } from "../utils/format";
 
 function emptyForm() {
   return {
@@ -127,7 +127,7 @@ export default function Guests() {
     const sheet = XLSX.utils.json_to_sheet(rows);
     const book = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(book, sheet, "Guests");
-    XLSX.writeFile(book, `guests_${new Date().toISOString().slice(0, 10)}.xlsx`);
+    XLSX.writeFile(book, `guests_${localDateISO()}.xlsx`);
   }
 
   function openAddGuest() {

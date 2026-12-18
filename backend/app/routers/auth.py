@@ -41,10 +41,17 @@ def create_user(
 ):
     if db.query(models.User).filter(models.User.username == payload.username).first():
         raise HTTPException(status_code=400, detail="Username already exists")
+    username = (payload.username or "").strip()
+    if not username:
+        raise HTTPException(status_code=400, detail="Username is required")
+    if not payload.password or len(payload.password) < 6:
+        raise HTTPException(status_code=400, detail="Password must be at least 6 characters")
+    if not (payload.full_name or "").strip():
+        raise HTTPException(status_code=400, detail="Full name is required")
     user = models.User(
-        username=payload.username,
+        username=username,
         password_hash=hash_password(payload.password),
-        full_name=payload.full_name,
+        full_name=payload.full_name.strip(),
         role=payload.role,
     )
     db.add(user)

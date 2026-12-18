@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Bell } from "lucide-react";
 import client from "../api/client";
 
 function beep() {
@@ -31,18 +32,22 @@ export default function NotificationBell({ variant = "topbar" }) {
   const panelRef = useRef(null);
 
   async function load() {
-    const res = await client.get("/api/notifications");
-    const list = res.data;
-    const newOnes = list.filter((n) => !n.is_read && !knownIds.current.has(n.id));
+    try {
+      const res = await client.get("/api/notifications");
+      const list = res.data;
+      const newOnes = list.filter((n) => !n.is_read && !knownIds.current.has(n.id));
 
-    if (!firstLoad.current && newOnes.length > 0) {
-      beep();
-      setToast(newOnes[0]);
-      setTimeout(() => setToast((t) => (t && t.id === newOnes[0].id ? null : t)), 6000);
+      if (!firstLoad.current && newOnes.length > 0) {
+        beep();
+        setToast(newOnes[0]);
+        setTimeout(() => setToast((t) => (t && t.id === newOnes[0].id ? null : t)), 6000);
+      }
+      firstLoad.current = false;
+      knownIds.current = new Set(list.map((n) => n.id));
+      setNotifications(list);
+    } catch {
+      // Background poll failures shouldn't spam error toasts.
     }
-    firstLoad.current = false;
-    knownIds.current = new Set(list.map((n) => n.id));
-    setNotifications(list);
   }
 
   useEffect(() => {
@@ -118,7 +123,7 @@ export default function NotificationBell({ variant = "topbar" }) {
       <>
         <button ref={btnRef} type="button" className="sidebar-tool" aria-expanded={open}
           aria-label="Notifications" title="Notifications" onClick={toggleOpen}>
-          <span className="nav-abbr" aria-hidden="true">🔔</span>
+          <span className="nav-abbr" aria-hidden="true"><Bell size={17} /></span>
           <span className="nav-label">Notifications</span>
           {unreadCount > 0 && <span className="sidebar-tool-badge">{unreadCount}</span>}
         </button>
@@ -130,8 +135,8 @@ export default function NotificationBell({ variant = "topbar" }) {
 
   return (
     <div className="notif-wrap">
-      <button className="notif-bell" onClick={() => setOpen((o) => !o)}>
-        🔔
+      <button className="notif-bell" onClick={() => setOpen((o) => !o)} aria-label="Notifications">
+        <Bell size={17} />
         {unreadCount > 0 && <span className="notif-badge">{unreadCount}</span>}
       </button>
       {panel}

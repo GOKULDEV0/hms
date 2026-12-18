@@ -1,0 +1,139 @@
+/* Rockfort HMS — Design Tokens (Deep Hospitality Teal) */
+
+:root {
+  --font-display: "Plus Jakarta Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+
+  /* Brand — Deep Boutique Teal */
+  --brand-50: #f0fdfa;
+  --brand-100: #ccfbf1;
+  --brand-200: #99f6e4;
+  --brand-500: #14b8a6;
+  --brand-600: #0d9488;
+  --brand-700: #0f766e;
+  --brand-800: #115e59;
+  --brand-900: #134e4a;
+  --brand: var(--brand-700);
+  --brand-hover: var(--brand-800);
+  --brand-soft: var(--brand-50);
+  --brand-ring: rgba(15, 118, 110, 0.22);
+
+  /* Surfaces (Light Theme) */
+  --bg-canvas: #f2f5f5;
+  --bg-surface: #ffffff;
+  --bg-subtle: #f6f9f9;
+  --bg-muted: #ebf0f0;
+  --bg-hover: #eef4f3;
+  --bg-topbar: rgba(255, 255, 255, 0.88);
+  --bg-sidebar: #0b2023;
+  --bg-sidebar-hover: rgba(255, 255, 255, 0.08);
+  --bg-sidebar-active: linear-gradient(135deg, #0f766e 0%, #0d9488 100%);
+
+  /* Text */
+  --text-primary: #0f2023;
+  --text-secondary: #415659;
+  --text-muted: #667b7e;
+  --text-inverse: #f4fafa;
+  --sidebar-text: #c2d4d6;
+  --sidebar-muted: #7e989c;
+
+  /* Borders */
+  --border: #dfe7e7;
+  --border-strong: #c6d3d3;
+  --border-subtle: #edf2f2;
+  --sidebar-border: rgba(255, 255, 255, 0.09);
+
+  /* Semantic Status Tokens */
+  --success-bg: #ecfdf5;
+  --success-fg: #047857;
+  --success-dot: #10b981;
+  --info-bg: #eff6ff;
+  --info-fg: #1d4ed8;
+  --info-dot: #3b82f6;
+  --occupied-bg: #eef2ff;
+  --occupied-fg: #3730a3;
+  --occupied-dot: #4f46e5;
+  --warning-bg: #fffbeb;
+  --warning-fg: #b45309;
+  --warning-dot: #f59e0b;
+  --danger-bg: #fff1f2;
+  --danger-fg: #be123c;
+  --danger-dot: #f43f5e;
+  --danger-solid: #e11d48;
+  --neutral-bg: #f1f5f5;
+  --neutral-fg: #475569;
+  --neutral-dot: #94a3b8;
+
+  /* Depth & Radii */
+  --shadow-xs: 0 1px 2px rgba(11, 32, 35, 0.04);
+  --shadow-sm: 0 1px 3px rgba(11, 32, 35, 0.05), 0 4px 12px rgba(11, 32, 35, 0.03);
+  --shadow-md: 0 6px 20px rgba(11, 32, 35, 0.08), 0 2px 6px rgba(11, 32, 35, 0.04);
+  --shadow-lg: 0 20px 50px rgba(11, 32, 35, 0.16), 0 4px 14px rgba(11, 32, 35, 0.08);
+  --radius-xs: 6px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-pill: 999px;
+
+  /* Shell Sizing */
+  --sidebar-w: 244px;
+  --sidebar-w-collapsed: 72px;
+  --topbar-h: 64px;
+
+  /* Layering */
+  --z-sticky: 2;
+  --z-dropdown: 80;
+  --z-sidebar: 120;
+  --z-modal: 220;
+  --z-popover: 1000;
+  --z-toast: 1200;
+
+  font-family: var(--font-body);
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text-primary);
+  background: var(--bg-canvas);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+[data-theme="dark"] {
+  --bg-canvas: #091316;
+  --bg-surface: #101e22;
+  --bg-subtle: #15252a;
+  --bg-muted: #1b2f35;
+  --bg-hover: #1a2d33;
+  --bg-topbar: rgba(16, 30, 34, 0.88);
+  --bg-sidebar: #060e10;
+
+  --text-primary: #ecf5f5;
+  --text-secondary: #b7ccce;
+  --text-muted: #7f9a9e;
+
+  --border: #20343a;
+  --border-strong: #2c474f;
+  --border-subtle: #192a2f;
+
+  --brand-soft: rgba(20, 184, 166, 0.14);
+  --brand: #14b8a6;
+  --brand-hover: #0d9488;
+  --brand-ring: rgba(20, 184, 166, 0.28);
+
+  --success-bg: rgba(16, 185, 129, 0.14);
+  --success-fg: #6ee7b7;
+  --info-bg: rgba(59, 130, 246, 0.16);
+  --info-fg: #93c5fd;
+  --occupied-bg: rgba(99, 102, 241, 0.16);
+  --occupied-fg: #a5b4fc;
+  --warning-bg: rgba(245, 158, 11, 0.16);
+  --warning-fg: #fcd34d;
+  --danger-bg: rgba(244, 63, 94, 0.16);
+  --danger-fg: #fda4af;
+  --neutral-bg: rgba(148, 163, 184, 0.15);
+  --neutral-fg: #cbd5e1;
+
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.25);
+  --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.24);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.36);
+  --shadow-lg: 0 20px 54px rgba(0, 0, 0, 0.52);
+}

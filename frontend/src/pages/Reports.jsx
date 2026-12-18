@@ -1,14 +1,14 @@
 import { useEffect, useState } from "react";
 import client from "../api/client";
-import { money } from "../utils/format";
+import { money, localDateISO, localMonthISO } from "../utils/format";
 import PageTitle from "../components/PageTitle";
 import { BarChart, LineChart } from "../components/Charts";
 
 function todayStr() {
-  return new Date().toISOString().slice(0, 10);
+  return localDateISO();
 }
 function monthStr() {
-  return new Date().toISOString().slice(0, 7);
+  return localMonthISO();
 }
 function firstOfMonth() {
   const d = new Date();
@@ -32,6 +32,10 @@ export default function Reports() {
   const [inventory, setInventory] = useState(null);
 
   async function loadPeriod() {
+    if (fromDate && toDate && fromDate > toDate) {
+      setError("'From' date must be on or before 'To' date");
+      return;
+    }
     setError("");
     try {
       const params = { from_date: fromDate, to_date: toDate };
@@ -51,8 +55,12 @@ export default function Reports() {
   }
 
   async function loadPayroll() {
-    const res = await client.get("/api/reports/payroll", { params: { month } });
-    setPayroll(res.data);
+    try {
+      const res = await client.get("/api/reports/payroll", { params: { month } });
+      setPayroll(res.data);
+    } catch (err) {
+      setError(err.response?.data?.detail || "Could not load payroll report");
+    }
   }
 
   useEffect(() => { loadPeriod(); }, [fromDate, toDate]);
@@ -120,13 +128,13 @@ export default function Reports() {
   }
 
   return (
-    <div>
+    <div className="reports-page">
       <PageTitle title="Reports">
         <button type="button" onClick={exportExcel} disabled={!allLoaded}>Export Excel</button>
       </PageTitle>
 
-      <section className="card">
-        <div className="inline-form">
+      <section className="card" style={{ flexShrink: 0, marginBottom: 0 }}>
+        <div className="inline-form" style={{ marginBottom: 0 }}>
           <label>From:</label>
           <input type="date" value={fromDate} onChange={(e) => setFromDate(e.target.value)} />
           <label>To:</label>
@@ -137,7 +145,8 @@ export default function Reports() {
         {error && <div className="error-box" style={{ marginTop: 10 }}>{error}</div>}
       </section>
 
-      <section className="card">
+      <div className="dash-scroll-card">
+      <section className="card" style={{ marginBottom: 0 }}>
         <div className="stat-grid">
           <div className="stat-tile">
             <div className="stat-value">{occupancy ? `${occupancy.overall_occupancy_pct}%` : "-"}</div>
@@ -164,7 +173,7 @@ export default function Reports() {
 
       <div className="report-charts">
         <section className="card">
-          <h3>Occupied rooms by day</h3>
+          <h3>Occupancy % by day</h3>
           {daily ? (
             <BarChart
               label="Occupancy by day"
@@ -272,6 +281,10 @@ export default function Reports() {
                 <div className="stat-value">{money(inventory.consumption_cost)}</div>
                 <div className="stat-label">Consumption cost in range</div>
               </div>
+              <div className="stat-tile">
+                <div className="stat-value">{money(inventory.expense_cost)}</div>
+                <div className="stat-label">General expenses in range</div>
+              </div>
             </div>
             <div className="scroll-card-body">
             <table className="simple-table">
@@ -291,6 +304,7 @@ export default function Reports() {
           </>
         ) : <p className="muted">Loading...</p>}
       </section>
+      </div>
     </div>
   );
 }

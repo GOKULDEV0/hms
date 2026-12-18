@@ -1,11 +1,10 @@
-from datetime import date
-
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from .. import models, schemas
 from ..database import get_db
 from ..deps import get_current_user
+from ..timeutil import hotel_now, hotel_today
 from .inventory import _current_stock
 
 router = APIRouter(prefix="/api/notifications", tags=["notifications"])
@@ -21,22 +20,28 @@ def _upsert(db: Session, ntype: str, related_id: int, message: str):
     if existing:
         existing.message = message
     else:
-        db.add(models.Notification(type=ntype, related_id=related_id, message=message, is_read=False))
+        db.add(models.Notification(
+            type=ntype, related_id=related_id, message=message, is_read=False, created_at=hotel_now()
+        ))
 
 
 def _sync(db: Session):
-    today = date.today()
+    today = hotel_today()
     active_keys = set()
 
     bookings = db.query(models.Booking).filter(
-        models.Booking.check_out_date == today,
+        models.Booking.check_out_date <= today,
         models.Booking.status == models.BookingStatus.checked_in,
     ).all()
     for b in bookings:
         active_keys.add(("checkout_due", b.id))
-        _upsert(db, "checkout_due", b.id, f"Checkout due today: {b.booking_code} · {b.guest.full_name} ({b.house.name})")
+        label = "Checkout overdue" if b.check_out_date < today else "Checkout due today"
+        _upsert(db, "checkout_due", b.id, f"{label}: {b.booking_code} · {b.guest.full_name} ({b.house.name})")
 
-    bills = db.query(models.Bill).filter(models.Bill.balance_due > 0).all()
+    bills = db.query(models.Bill).join(models.Booking).filter(
+        models.Bill.balance_due > 0,
+        models.Booking.status != models.BookingStatus.cancelled,
+    ).all()
     for bill in bills:
         active_keys.add(("pending_due", bill.id))
         _upsert(db, "pending_due", bill.id,
@@ -72,9 +77,15 @@ def _sync(db: Session):
 
 
 @router.get("", response_model=list[schemas.NotificationOut])
-def list_notifications(unread_only: bool = False, db: Session = Depends(get_db), _=Depends(get_current_user)):
+def list_notifications(
+    unread_only: bool = False,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
+):
     _sync(db)
     query = db.query(models.Notification)
+    if current_user.role == models.UserRole.housekeeping:
+        query = query.filter(models.Notification.type != "pending_due")
     if unread_only:
         query = query.filter(models.Notification.is_read == False)  # noqa: E712
     return query.order_by(models.Notification.is_read.asc(), models.Notification.created_at.desc()).all()

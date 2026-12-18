@@ -727,6 +727,7 @@ class InventoryReport(BaseModel):
     low_stock_items: List[InventoryItemOut]
     purchase_cost: float
     consumption_cost: float
+    expense_cost: float = 0
 
 
 # ---------- Notifications ----------

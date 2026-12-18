@@ -4,9 +4,12 @@ from sqlalchemy import func
 
 from .. import models, schemas
 from ..database import get_db
-from ..deps import get_current_user
+from ..deps import get_current_user, require_roles
+from ..timeutil import hotel_now
 
 router = APIRouter(prefix="/api/inventory", tags=["inventory"])
+
+_INVENTORY_MANAGE_ROLES = require_roles("admin", "manager", "receptionist")
 
 
 def _current_stock(db: Session, item_id: int) -> float:
@@ -40,8 +43,17 @@ def list_items(db: Session = Depends(get_db), _=Depends(get_current_user)):
 
 
 @router.post("/items", response_model=schemas.InventoryItemOut)
-def create_item(payload: schemas.InventoryItemCreate, db: Session = Depends(get_db), _=Depends(get_current_user)):
-    item = models.InventoryItem(**payload.model_dump())
+def create_item(payload: schemas.InventoryItemCreate, db: Session = Depends(get_db), _=Depends(_INVENTORY_MANAGE_ROLES)):
+    name = (payload.name or "").strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Product name cannot be empty")
+    if payload.min_threshold < 0:
+        raise HTTPException(status_code=400, detail="Low-stock threshold cannot be negative")
+    item = models.InventoryItem(
+        name=name,
+        unit=(payload.unit or "").strip() or None,
+        min_threshold=payload.min_threshold,
+    )
     db.add(item)
     db.commit()
     db.refresh(item)
@@ -49,7 +61,7 @@ def create_item(payload: schemas.InventoryItemCreate, db: Session = Depends(get_
 
 
 @router.put("/items/{item_id}", response_model=schemas.InventoryItemOut)
-def update_item(item_id: int, payload: schemas.InventoryItemUpdate, db: Session = Depends(get_db), _=Depends(get_current_user)):
+def update_item(item_id: int, payload: schemas.InventoryItemUpdate, db: Session = Depends(get_db), _=Depends(_INVENTORY_MANAGE_ROLES)):
     item = db.query(models.InventoryItem).filter(models.InventoryItem.id == item_id).first()
     if not item:
         raise HTTPException(status_code=404, detail="Inventory item not found")
@@ -97,7 +109,7 @@ def list_transactions(
     out = []
     for t in txns:
         space = db.query(models.Space).filter(models.Space.id == t.space_id).first() if t.space_id else None
-        item = db.query(models.InventoryItem).filter(models.InventoryItem.id == t.item_id).first()
+        item = db.query(models.InventoryItem).filter(models.InventoryItem.id == t.item_id).first() if t.item_id else None
         out.append(schemas.StockTransactionOut(
             id=t.id,
             item_id=t.item_id,
@@ -121,6 +133,9 @@ def create_transaction(payload: schemas.StockTransactionCreate, db: Session = De
         if not space:
             raise HTTPException(status_code=404, detail="Room/space not found")
 
+    if payload.cost is not None and payload.cost < 0:
+        raise HTTPException(status_code=400, detail="Cost cannot be negative")
+
     if payload.txn_type == models.StockTxnType.expense:
         # General expense: money spent with no product, so no item and no stock movement.
         if not payload.cost or payload.cost <= 0:
@@ -133,7 +148,7 @@ def create_transaction(payload: schemas.StockTransactionCreate, db: Session = De
     else:
         if payload.item_id is None:
             raise HTTPException(status_code=400, detail="Choose a product for this transaction")
-        item = db.query(models.InventoryItem).filter(models.InventoryItem.id == payload.item_id).first()
+        item = db.query(models.InventoryItem).filter(models.InventoryItem.id == payload.item_id).with_for_update().first()
         if not item:
             raise HTTPException(status_code=404, detail="Inventory item not found")
         if not payload.qty or payload.qty <= 0:
@@ -152,6 +167,7 @@ def create_transaction(payload: schemas.StockTransactionCreate, db: Session = De
         qty=qty,
         cost=payload.cost,
         note=payload.note,
+        created_at=hotel_now(),
     )
     db.add(txn)
     db.commit()

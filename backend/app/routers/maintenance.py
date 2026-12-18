@@ -1,13 +1,17 @@
-from datetime import datetime
-
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from .. import models, schemas
 from ..database import get_db
 from ..deps import get_current_user
+from ..timeutil import hotel_now
 
 router = APIRouter(prefix="/api/maintenance", tags=["maintenance"])
+
+
+def _check_employee(db: Session, employee_id: int | None):
+    if employee_id is not None and not db.query(models.Employee).filter(models.Employee.id == employee_id).first():
+        raise HTTPException(status_code=404, detail="Employee not found")
 
 
 def _request_to_out(req: models.MaintenanceRequest) -> schemas.MaintenanceRequestOut:
@@ -54,12 +58,16 @@ def create_request(payload: schemas.MaintenanceRequestCreate, db: Session = Depe
         raise HTTPException(status_code=404, detail="Asset not found")
     if asset.space_id != payload.space_id:
         raise HTTPException(status_code=400, detail="Asset does not belong to the selected room/space")
+    _check_employee(db, payload.assigned_to)
+    if not (payload.issue or "").strip():
+        raise HTTPException(status_code=400, detail="Issue description is required")
     req = models.MaintenanceRequest(
         space_id=payload.space_id,
         asset_id=payload.asset_id,
-        issue=payload.issue,
+        issue=payload.issue.strip(),
         assigned_to=payload.assigned_to,
         vendor_name=payload.vendor_name,
+        created_at=hotel_now(),
     )
     db.add(req)
     db.commit()
@@ -73,14 +81,17 @@ def update_request(request_id: int, payload: schemas.MaintenanceRequestUpdate, d
     if not req:
         raise HTTPException(status_code=404, detail="Maintenance request not found")
 
-    if payload.assigned_to is not None:
+    if "assigned_to" in payload.model_fields_set:
+        _check_employee(db, payload.assigned_to)
         req.assigned_to = payload.assigned_to
-    if payload.vendor_name is not None:
+    if "vendor_name" in payload.model_fields_set:
         req.vendor_name = payload.vendor_name
     if payload.status is not None:
         req.status = payload.status
         if payload.status == models.MaintenanceStatus.resolved:
-            req.resolved_at = datetime.utcnow()
+            req.resolved_at = hotel_now()
+        else:
+            req.resolved_at = None
 
     db.commit()
     db.refresh(req)
@@ -146,7 +157,14 @@ def create_asset(payload: schemas.AssetCreate, db: Session = Depends(get_db), _=
     space = db.query(models.Space).filter(models.Space.id == payload.space_id).first()
     if not space:
         raise HTTPException(status_code=404, detail="Room/space not found")
-    asset = models.Asset(**payload.model_dump())
+    name = (payload.name or "").strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Asset name cannot be empty")
+    if payload.purchase_price is not None and payload.purchase_price < 0:
+        raise HTTPException(status_code=400, detail="Purchase price cannot be negative")
+    data = payload.model_dump()
+    data["name"] = name
+    asset = models.Asset(**data)
     db.add(asset)
     db.commit()
     db.refresh(asset)

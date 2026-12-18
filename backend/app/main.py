@@ -110,15 +110,32 @@ def _seed_admin_if_missing():
 
 _seed_admin_if_missing()
 
-app = FastAPI(title="Hotel Management System API")
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+_is_prod = os.environ.get("APP_ENV") == "production"
+app = FastAPI(
+    title="Rockfort Hotel Management System API",
+    docs_url=None if _is_prod else "/docs",
+    redoc_url=None if _is_prod else "/redoc",
+    openapi_url=None if _is_prod else "/openapi.json",
 )
+
+_cors_origins = [o.strip() for o in os.environ.get("CORS_ORIGINS", "").split(",") if o.strip()]
+if _is_prod:
+    if _cors_origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=_cors_origins,
+            allow_credentials=True,
+            allow_methods=["*"],
+            allow_headers=["*"],
+        )
+else:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=_cors_origins or ["http://127.0.0.1:5173", "http://localhost:5173"],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
 app.include_router(auth.router)
 app.include_router(houses.router)
@@ -149,7 +166,7 @@ class SPAStaticFiles(StaticFiles):
         try:
             return await super().get_response(path, scope)
         except StarletteHTTPException as ex:
-            if ex.status_code == 404:
+            if ex.status_code == 404 and not path.startswith("api/") and path != "api":
                 return await super().get_response("index.html", scope)
             raise
 

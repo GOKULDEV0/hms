@@ -6,6 +6,7 @@ import StatusBadge from "../components/StatusBadge";
 import PageTitle from "../components/PageTitle";
 import useEscapeKey from "../hooks/useEscapeKey";
 import { errorMessage } from "../utils/errors";
+import { localDateISO } from "../utils/format";
 
 const PRESET_ASSET_NAMES = [
   "AC Unit", "Geyser / Water Heater", "Refrigerator", "Television",
@@ -38,7 +39,7 @@ function emptyRequestForm() {
 
 function warrantyStatus(asset) {
   if (!asset.warranty_until) return { label: "No warranty info", kind: "none" };
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDateISO();
   if (asset.warranty_until >= today) {
     return {
       label: `Under warranty until ${asset.warranty_until}${asset.warranty_number ? ` (claim #: ${asset.warranty_number})` : ""}`,

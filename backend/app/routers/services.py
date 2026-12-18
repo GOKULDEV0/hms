@@ -7,13 +7,14 @@ from .. import models, schemas
 from ..database import get_db
 from ..deps import get_current_user
 from ..service_logic import DAILY_SERVICES, sync_daily_services
+from ..timeutil import hotel_today
 
 router = APIRouter(prefix="/api/services", tags=["services"])
 
 
 @router.get("/daily")
 def daily_list(on_date: date | None = None, db: Session = Depends(get_db), _=Depends(get_current_user)):
-    on_date = on_date or date.today()
+    on_date = on_date or hotel_today()
     sync_daily_services(db, on_date)
     logs = (
         db.query(models.ServiceLog)
