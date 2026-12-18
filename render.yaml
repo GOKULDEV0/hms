@@ -1,0 +1,19 @@
+# Render Blueprint: one free web service built from the Dockerfile.
+# The database lives on Neon (DATABASE_URL), not on Render.
+services:
+  - type: web
+    name: hotel-management
+    runtime: docker
+    plan: free
+    region: singapore        # keep this the same region as the Neon project
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: SECRET_KEY
+        generateValue: true   # Render creates a random value once
+      - key: DATABASE_URL
+        sync: false           # paste the Neon connection string in the Render dashboard
+      - key: ADMIN_PASSWORD
+        sync: false           # password for the first "admin" login, set in the dashboard

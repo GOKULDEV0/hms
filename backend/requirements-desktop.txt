@@ -1,0 +1,7 @@
+# Extra packages for the Windows desktop app (.exe) only. Not needed on a server.
+-r requirements.txt
+pywebview==6.2.1
+pythonnet==3.2.1
+
+# Build-time only (not needed to just run the app): pip install pyinstaller
+# pyinstaller==6.22.3

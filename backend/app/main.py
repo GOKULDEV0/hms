@@ -16,6 +16,10 @@ Base.metadata.create_all(bind=engine)
 
 def _migrate_schema():
     """Add columns introduced after the DB file was first created (no Alembic in this project)."""
+    if engine.dialect.name != "sqlite":
+        # A fresh Postgres database gets every table with every column from create_all above,
+        # and the PRAGMA-based checks below only exist in SQLite.
+        return
     with engine.connect() as conn:
         guest_cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(guests)")}
         if "company_id" not in guest_cols:
@@ -87,9 +91,15 @@ def _seed_admin_if_missing():
     db = SessionLocal()
     try:
         if not db.query(models.User).filter(models.User.username == "admin").first():
+            # Local/desktop keeps the documented default; a real deployment must choose its own.
+            admin_password = os.environ.get("ADMIN_PASSWORD")
+            if not admin_password:
+                if os.environ.get("APP_ENV") == "production":
+                    raise RuntimeError("ADMIN_PASSWORD must be set to create the first admin when APP_ENV=production")
+                admin_password = "admin123"
             db.add(models.User(
                 username="admin",
-                password_hash=hash_password("admin123"),
+                password_hash=hash_password(admin_password),
                 full_name="Owner / Admin",
                 role=models.UserRole.admin,
             ))

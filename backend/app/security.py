@@ -1,9 +1,16 @@
+import os
 from datetime import datetime, timedelta
 
 from jose import jwt, JWTError
 from passlib.context import CryptContext
 
-SECRET_KEY = "change-this-secret-key-before-real-use"
+# On a real deployment (APP_ENV=production) the key must come from the environment;
+# the built-in fallback is only for the local desktop app and development.
+SECRET_KEY = os.environ.get("SECRET_KEY") or ""
+if not SECRET_KEY:
+    if os.environ.get("APP_ENV") == "production":
+        raise RuntimeError("SECRET_KEY must be set when APP_ENV=production")
+    SECRET_KEY = "change-this-secret-key-before-real-use"
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 12  # 12 hours
 

@@ -1,0 +1,12 @@
+.git
+.claude
+**/node_modules
+**/__pycache__
+backend/venv
+backend/dist
+backend/build
+backend/*.db
+backend/*.spec
+backend/*.bat
+frontend/dist
+*.log
