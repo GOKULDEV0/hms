@@ -1,0 +1,497 @@
+/* Rockfort HMS — Dedicated Mobile & Tablet Responsive Layer
+   Scoped to <= 900px (tablet/drawer) and <= 640px (phone) so desktop stays untouched. */
+
+@media (max-width: 900px) {
+  html,
+  body,
+  #root,
+  .app-shell,
+  .main-area {
+    max-width: 100%;
+    overflow-x: hidden;
+  }
+
+  /* Keep page flowing vertically on tablet/phone while tables still scroll sideways inside cards */
+  .page-viewport {
+    padding: 12px;
+    overflow: visible;
+  }
+
+  .page-viewport > div {
+    overflow: visible;
+    gap: 12px;
+  }
+
+  .page-viewport > div > .card.card-fill,
+  .page-viewport > div > .card.scroll-card,
+  .page-viewport > div > .card:has(.scroll-card-body),
+  .page-viewport > div > .card:last-of-type:has(table),
+  .page-viewport > div > .card:last-of-type:has(.attention-list),
+  .page-viewport > div > .card:last-of-type:has(.tl-scroll),
+  .page-viewport > div > .card:last-of-type:has(.house-body),
+  .page-viewport > div > div:not(.report-charts):not(.dash-scroll-card):not(.guest-layout):not(.tabs):not(.tab-bar):not(.stat-grid):not(.bill-toolbar):not(.staff-toolbar):not(.tl-toolbar):not(.dash-range):not(.fd-header-actions):has(> .card) {
+    overflow: visible;
+    flex: none;
+  }
+
+  .ui-card,
+  .ui-card-fill {
+    flex: none;
+    height: auto;
+    max-height: none;
+  }
+
+  /* Smooth horizontal scroll inside data cards on touch devices */
+  .ui-card-body,
+  .scroll-card-body,
+  .tl-wrap,
+  .table-wrap {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    max-width: 100%;
+  }
+
+  /* Avoid collapsed table rows on mobile */
+  .ui-table {
+    min-width: 620px;
+  }
+
+  .ui-table thead th,
+  .ui-table tbody td {
+    padding: 9px 10px;
+  }
+
+  /* Topbar wraps neatly with hamburger menu pinned left */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 60;
+    height: auto;
+    min-height: 56px;
+    padding: 8px 12px;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+
+  .topbar-left {
+    width: 100%;
+    flex: 1 1 100%;
+    align-items: flex-start;
+    gap: 8px;
+  }
+
+  .topbar-actions {
+    flex: 1;
+    min-width: 0;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .topbar-title {
+    font-size: 16.5px;
+    margin-right: auto;
+    flex: 1 1 auto;
+    min-width: 120px;
+  }
+
+  .topbar-right {
+    width: auto;
+    margin-left: auto;
+  }
+
+  .topbar-right > button {
+    padding: 7px 11px;
+    font-size: 12.5px;
+  }
+
+  /* Guests & Companies master-detail stacks cleanly */
+  .guest-layout {
+    grid-template-columns: 1fr !important;
+    height: auto !important;
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 12px !important;
+  }
+
+  .guest-list-card {
+    max-height: 300px !important;
+    height: auto !important;
+  }
+
+  .guest-detail-card {
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  .guest-detail-body {
+    overflow: visible !important;
+  }
+
+  /* Dashboard command center stacks cleanly with bounded feed card */
+  .cmd-dash {
+    overflow: visible;
+    gap: 12px;
+  }
+
+  .cmd-kpi-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    padding: 2px 0;
+  }
+
+  .cmd-main-grid {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    overflow: visible;
+  }
+
+  .cmd-left-col {
+    overflow: visible;
+    gap: 12px;
+  }
+
+  .cmd-chart-grid {
+    grid-template-columns: 1fr;
+    gap: 12px;
+    overflow: visible;
+  }
+
+  .cmd-chart-grid .ui-card {
+    height: 270px;
+  }
+
+  .cmd-ops-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .cmd-corp-bar {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  /* Right feed card stays tidy with internal scroll on mobile */
+  .cmd-main-grid > .ui-card {
+    height: auto !important;
+    max-height: 400px;
+  }
+
+  .cmd-main-grid > .ui-card > .ui-card-body {
+    overflow-y: auto;
+    max-height: 320px;
+  }
+
+  /* Reports scrollable card flows naturally on mobile */
+  .dash-scroll-card {
+    overflow: visible;
+    padding: 12px;
+    gap: 12px;
+  }
+
+  .report-charts {
+    grid-template-columns: 1fr;
+  }
+
+  /* Legacy inline forms & grids collapse neatly */
+  .house-form-row,
+  .space-form-row,
+  .booking-cols,
+  .booking-grid2,
+  .modal-form,
+  .bill-grid,
+  .guest-facts {
+    grid-template-columns: 1fr !important;
+  }
+
+  .span-2,
+  .span-3,
+  .modal-form-full {
+    grid-column: span 1 !important;
+  }
+
+  /* Tab bars scroll horizontally like native mobile segmented controls */
+  .tabs,
+  .tab-bar {
+    width: 100% !important;
+    max-width: 100% !important;
+    flex-wrap: nowrap !important;
+    overflow-x: auto !important;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+
+  .tabs::-webkit-scrollbar,
+  .tab-bar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .tab-btn {
+    flex-shrink: 0;
+  }
+
+  /* Front Desk Timeline scrolls cleanly sideways */
+  .tl-wrap {
+    max-height: 42vh !important;
+  }
+
+  .hk-grid {
+    grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+    padding: 12px;
+    gap: 10px;
+  }
+
+  /* Notification panel opens full-width near bottom on mobile */
+  .notif-panel.notif-panel-fixed {
+    left: 10px !important;
+    right: 10px !important;
+    bottom: 10px !important;
+    width: auto !important;
+    max-width: none !important;
+    max-height: 70vh !important;
+  }
+
+  .notif-toast,
+  .app-toast {
+    left: 12px;
+    right: 12px;
+    bottom: 12px;
+    max-width: none;
+  }
+}
+
+/* ---------- Phone-Specific Refinements (<= 640px) ---------- */
+@media (max-width: 640px) {
+  /* Prevent iOS/Android auto-zoom when tapping inputs */
+  input,
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+
+  /* Comfortable touch targets on mobile */
+  button,
+  .ui-btn-sm,
+  .ui-chip,
+  .tab-btn {
+    min-height: 36px;
+  }
+
+  .icon-btn {
+    width: 38px;
+    height: 38px;
+  }
+
+  /* Date range bar wraps neatly under Dashboard title */
+  .dash-range {
+    width: 100%;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .dash-range .ui-chips {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .dash-range .ui-chip {
+    flex: 1;
+    min-height: 32px;
+  }
+
+  .dash-range input[type="date"] {
+    flex: 1;
+    min-width: 0;
+    width: 100%;
+    font-size: 13px !important;
+    padding: 6px 8px;
+  }
+
+  /* KPI cards scale gracefully so big ₹ amounts never clip */
+  .cmd-kpi {
+    padding: 12px 13px;
+    gap: 6px;
+  }
+
+  .cmd-kpi-val {
+    font-size: 18.5px;
+    word-break: break-word;
+  }
+
+  .cmd-kpi-sub {
+    font-size: 11px;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .ui-kpi-strip {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 8px;
+  }
+
+  .ui-kpi {
+    padding: 10px 12px;
+  }
+
+  .ui-kpi-value {
+    font-size: 16.5px;
+  }
+
+  .stat-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 8px;
+  }
+
+  .stat-value {
+    font-size: 18px;
+  }
+
+  /* Toolbars stack cleanly: search full-width on row 1, filters on row 2 */
+  .ui-toolbar {
+    padding: 10px 12px;
+    gap: 8px;
+    align-items: stretch;
+  }
+
+  .ui-toolbar-left,
+  .ui-toolbar-right {
+    width: 100%;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .ui-toolbar-right {
+    justify-content: space-between;
+  }
+
+  .ui-search-wrap {
+    min-width: 100%;
+    max-width: none;
+  }
+
+  .ui-chips {
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .ui-chips::-webkit-scrollbar {
+    display: none;
+  }
+
+  .ui-card-head {
+    padding: 10px 12px;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  /* Legacy toolbar stacking */
+  .bill-toolbar,
+  .staff-toolbar,
+  .tl-toolbar,
+  .inline-form {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .bill-toolbar input,
+  .staff-search,
+  .house-search {
+    min-width: 0;
+    width: 100%;
+  }
+
+  /* Full-screen thumb-friendly Drawers & Modals on phones */
+  .drawer-backdrop {
+    align-items: flex-end;
+  }
+
+  .drawer-panel,
+  .drawer-panel.wide {
+    width: 100vw;
+    max-width: 100vw;
+    height: 94dvh;
+    border-left: none;
+    border-top: 1px solid var(--border);
+    border-radius: 18px 18px 0 0;
+  }
+
+  .drawer-head {
+    padding: 14px 16px;
+  }
+
+  .drawer-quick-actions {
+    padding: 10px 16px;
+  }
+
+  .drawer-tabs {
+    padding: 8px 16px 0;
+    gap: 14px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .drawer-body {
+    padding: 14px 16px;
+  }
+
+  .drawer-footer {
+    padding: 12px 16px;
+    flex-wrap: wrap;
+  }
+
+  .modal-overlay {
+    padding: 10px;
+    align-items: flex-end;
+  }
+
+  .ui-modal,
+  .ui-modal.wide,
+  .ui-modal.narrow,
+  .modal-box {
+    width: 100% !important;
+    max-width: 100% !important;
+    max-height: 92dvh !important;
+    border-radius: 16px 16px 12px 12px;
+  }
+
+  .ui-modal-head,
+  .ui-modal-body,
+  .ui-modal-foot {
+    padding: 12px 14px;
+  }
+
+  .ui-modal-foot {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .ui-form-grid,
+  .ui-form-grid.cols-3,
+  .ui-info-grid {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+
+  .ui-field.span-2,
+  .ui-field.span-3 {
+    grid-column: span 1;
+  }
+
+  /* Login screen padding on phone */
+  .login-form-panel {
+    padding: 20px 16px;
+    min-height: 100dvh;
+  }
+
+  .login-card-modern {
+    padding: 26px 20px;
+    border-radius: 16px;
+  }
+
+  .hk-grid {
+    grid-template-columns: 1fr;
+  }
+}
