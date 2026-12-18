@@ -1,12 +1,28 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import {
+  Ban,
+  BedDouble,
+  CalendarCheck,
+  ChevronLeft,
+  ChevronRight,
+  LogIn,
+  LogOut,
+  Plus,
+  Receipt,
+  Search,
+  Users,
+} from "lucide-react";
 import client from "../api/client";
 import PageTitle from "../components/PageTitle";
-import SmartSelect from "../components/SmartSelect";
 import CustomDropdown from "../components/CustomDropdown";
 import CalendarPicker from "../components/CalendarPicker";
-import useEscapeKey from "../hooks/useEscapeKey";
 import StatusBadge from "../components/StatusBadge";
-import { money } from "../utils/format";
+import Drawer from "../components/Drawer";
+import Modal from "../components/Modal";
+import ConfirmDialog from "../components/ConfirmDialog";
+import EmptyState from "../components/EmptyState";
+import { localDateISO, money } from "../utils/format";
 import { errorMessage } from "../utils/errors";
 import { PRESET_PROOF_TYPES } from "../constants";
 
@@ -14,6 +30,16 @@ const BOOKING_TYPE_OPTIONS = [
   { value: "rooms", label: "Individual room(s)" },
   { value: "whole_house", label: "Whole house" },
 ];
+
+const STATUS_CHIPS = [
+  { value: "all", label: "All" },
+  { value: "booked", label: "Booked" },
+  { value: "checked_in", label: "Checked in" },
+  { value: "checked_out", label: "Checked out" },
+  { value: "cancelled", label: "Cancelled" },
+];
+
+const TIMELINE_DAYS = 14;
 
 function emptyGuestForm() {
   return {
@@ -29,29 +55,11 @@ function emptyBooking() {
   };
 }
 
-// Guest details for one room of a whole-house booking.
 function emptyRoomGuest() {
   return {
     full_name: "", phone: "", email: "", id_proof_type: "", id_proof_number: "",
     company_id: "", stay_amount: "", guest_id: null,
   };
-}
-
-function isoPlusOneDay(iso) {
-  if (!iso) return "";
-  const [y, m, d] = iso.split("-").map(Number);
-  const next = new Date(y, m - 1, d + 1);
-  return `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, "0")}-${String(next.getDate()).padStart(2, "0")}`;
-}
-
-function formatShort(iso) {
-  if (!iso) return "";
-  const [y, m, d] = iso.split("-").map(Number);
-  return new Date(y, m - 1, d).toLocaleDateString("en-GB", { day: "2-digit", month: "short" });
-}
-
-function isoOf(d) {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
 function parseIso(s) {
@@ -62,58 +70,91 @@ function parseIso(s) {
 function addDays(iso, n) {
   const d = parseIso(iso);
   d.setDate(d.getDate() + n);
-  return isoOf(d);
+  return localDateISO(d);
 }
 
 function dayDiff(from, to) {
   return Math.round((parseIso(to) - parseIso(from)) / 86400000);
 }
 
-const TIMELINE_DAYS = 14;
+function formatShort(iso) {
+  if (!iso) return "";
+  return parseIso(iso).toLocaleDateString("en-GB", { day: "2-digit", month: "short" });
+}
+
+function initialsOf(name) {
+  return (name || "G").split(/\s+/).map((p) => p[0]).slice(0, 2).join("").toUpperCase();
+}
 
 export default function FrontDesk() {
+  const navigate = useNavigate();
   const [houses, setHouses] = useState([]);
   const [houseId, setHouseId] = useState(null);
   const [bookings, setBookings] = useState([]);
   const [guests, setGuests] = useState([]);
   const [companies, setCompanies] = useState([]);
   const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
 
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
+
+  // Reservation Slide-Over Drawer (Cloudbeds / Mews pattern)
+  const [activeBooking, setActiveBooking] = useState(null);
+  const [drawerTab, setDrawerTab] = useState("details");
+  const [drawerBill, setDrawerBill] = useState(null);
+  const [drawerOrders, setDrawerOrders] = useState([]);
+  const [drawerErr, setDrawerErr] = useState("");
+  const [confirmAction, setConfirmAction] = useState(null); // { booking, action, label, danger }
+  const [actionBusy, setActionBusy] = useState(false);
+
+  // Booking Modal + Guest Master
   const [showBookingModal, setShowBookingModal] = useState(false);
   const [form, setForm] = useState(emptyBooking());
   const [availability, setAvailability] = useState(null);
-
   const [guestForm, setGuestForm] = useState(emptyGuestForm());
   const [selectedGuestId, setSelectedGuestId] = useState(null);
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [showGuestModal, setShowGuestModal] = useState(false);
-  // Escape closes the guest master first (it sits on top), then the booking popup.
-  useEscapeKey(() => setShowGuestModal(false), showGuestModal);
-  useEscapeKey(() => closeBookingModal(), showBookingModal && !showGuestModal);
   const [guestModalSearch, setGuestModalSearch] = useState("");
   const [guestModalCompany, setGuestModalCompany] = useState("");
-  const [timelineStart, setTimelineStart] = useState(() => isoOf(new Date()));
-  const [roomGuests, setRoomGuests] = useState({}); // space_id -> guest details (whole-house bookings)
+  const [timelineStart, setTimelineStart] = useState(() => localDateISO());
+  const [roomGuests, setRoomGuests] = useState({});
+  const [submitting, setSubmitting] = useState(false);
 
   async function loadHouses() {
-    const res = await client.get("/api/houses");
-    setHouses(res.data);
-    if (res.data.length) setHouseId((current) => current || res.data[0].id);
+    try {
+      const res = await client.get("/api/houses");
+      setHouses(res.data);
+      if (res.data.length) setHouseId((cur) => cur || res.data[0].id);
+    } catch (err) {
+      setError(errorMessage(err, "Could not load properties"));
+    } finally {
+      setLoading(false);
+    }
   }
 
   async function loadGuests() {
-    const res = await client.get("/api/guests");
-    setGuests(res.data);
+    try {
+      const res = await client.get("/api/guests");
+      setGuests(res.data);
+    } catch { /* ignore */ }
   }
 
   async function loadCompanies() {
-    const res = await client.get("/api/companies");
-    setCompanies(res.data);
+    try {
+      const res = await client.get("/api/companies");
+      setCompanies(res.data);
+    } catch { /* ignore */ }
   }
 
   async function loadBookings(id) {
-    const res = await client.get(`/api/bookings`, { params: { house_id: id } });
-    setBookings(res.data);
+    try {
+      const res = await client.get("/api/bookings", { params: { house_id: id } });
+      setBookings(res.data);
+    } catch (err) {
+      setError(errorMessage(err, "Could not load bookings"));
+    }
   }
 
   useEffect(() => { loadHouses(); loadGuests(); loadCompanies(); }, []);
@@ -121,7 +162,6 @@ export default function FrontDesk() {
     if (houseId) loadBookings(houseId);
   }, [houseId]);
 
-  // Free rooms for the chosen dates; re-runs whenever the popup's house or dates change.
   useEffect(() => {
     const validDates = form.check_in_date && form.check_out_date && form.check_out_date > form.check_in_date;
     if (!showBookingModal || !houseId || !validDates) {
@@ -141,12 +181,64 @@ export default function FrontDesk() {
       .catch((err) => {
         if (cancelled) return;
         setAvailability(null);
-        setError(errorMessage(err, "Could not check room availability for these dates"));
+        setError(errorMessage(err, "Could not check room availability"));
       });
     return () => { cancelled = true; };
   }, [showBookingModal, houseId, form.check_in_date, form.check_out_date]);
 
-  const proofTypeOptions = [...new Set([...PRESET_PROOF_TYPES, ...guests.map((g) => g.id_proof_type).filter(Boolean)])];
+  async function openBookingDrawer(booking) {
+    setActiveBooking(booking);
+    setDrawerTab("details");
+    setDrawerBill(null);
+    setDrawerOrders([]);
+    setDrawerErr("");
+    try {
+      const [bRes, oRes] = await Promise.all([
+        client.get(`/api/bills/booking/${booking.id}`).catch(() => null),
+        client.get(`/api/bills/booking/${booking.id}/room-service`).catch(() => ({ data: [] })),
+      ]);
+      if (bRes) setDrawerBill(bRes.data);
+      setDrawerOrders(oRes?.data || []);
+    } catch { /* non-fatal */ }
+  }
+
+  async function executeBookingAction() {
+    if (!confirmAction) return;
+    setActionBusy(true);
+    setDrawerErr("");
+    setError("");
+    try {
+      const res = await client.post(`/api/bookings/${confirmAction.booking.id}/${confirmAction.action}`);
+      await loadBookings(houseId);
+      if (activeBooking && activeBooking.id === confirmAction.booking.id) {
+        setActiveBooking(res.data);
+        const bRes = await client.get(`/api/bills/booking/${res.data.id}`).catch(() => null);
+        if (bRes) setDrawerBill(bRes.data);
+      }
+      setConfirmAction(null);
+    } catch (err) {
+      const msg = errorMessage(err, `Could not ${confirmAction.action} booking`);
+      setDrawerErr(msg);
+      setError(msg);
+      setConfirmAction(null);
+    } finally {
+      setActionBusy(false);
+    }
+  }
+
+  function requestAction(booking, action) {
+    const meta = {
+      "check-in": { label: "Check In Guest", desc: `Check in ${booking.guest_name || "guest"} (${booking.booking_code})?`, danger: false },
+      "check-out": { label: "Check Out Guest", desc: `Check out ${booking.guest_name || "guest"} (${booking.booking_code})? Cleaning tasks will be queued automatically.`, danger: false },
+      cancel: { label: "Cancel Booking", desc: `Cancel booking ${booking.booking_code} for ${booking.guest_name || "guest"}? Unpaid room charges will be cleared.`, danger: true },
+    }[action];
+    setConfirmAction({ booking, action, ...meta });
+  }
+
+  const proofTypeOptions = useMemo(
+    () => [...new Set([...PRESET_PROOF_TYPES, ...guests.map((g) => g.id_proof_type).filter(Boolean)])],
+    [guests]
+  );
 
   const nameQuery = guestForm.full_name.trim().toLowerCase();
   const nameSuggestions = nameQuery
@@ -175,14 +267,6 @@ export default function FrontDesk() {
     setShowSuggestions(false);
   }
 
-  // One room per booking: picking a room replaces the previous pick.
-  function toggleRoom(id) {
-    setForm((f) => ({
-      ...f,
-      space_ids: f.space_ids.includes(id) ? [] : [id],
-    }));
-  }
-
   function selectGuest(g) {
     setGuestForm({
       full_name: g.full_name,
@@ -199,16 +283,10 @@ export default function FrontDesk() {
     setShowGuestModal(false);
   }
 
-  function clearGuest() {
-    setGuestForm(emptyGuestForm());
-    setSelectedGuestId(null);
-  }
-
   function setRoomGuest(spaceId, patch) {
     setRoomGuests((prev) => ({ ...prev, [spaceId]: { ...emptyRoomGuest(), ...prev[spaceId], ...patch } }));
   }
 
-  // Typing an existing guest's full name fills that room's details from the guest master.
   function pickRoomGuestName(spaceId, value) {
     const match = guests.find((g) => g.full_name.toLowerCase() === value.trim().toLowerCase());
     setRoomGuest(spaceId, match
@@ -224,20 +302,24 @@ export default function FrontDesk() {
       : { full_name: value, guest_id: null });
   }
 
+  const datesChosen = form.check_in_date && form.check_out_date && form.check_out_date > form.check_in_date;
+  const isWhole = form.booking_type === "whole_house";
+  const currentHouse = houses.find((h) => h.id === houseId);
+  const timelineRooms = currentHouse ? currentHouse.spaces.filter((s) => s.kind === "room" && s.is_bookable !== false) : [];
+  const todayIso = localDateISO();
+  const timelineDays = Array.from({ length: TIMELINE_DAYS }, (_, i) => addDays(timelineStart, i));
+  const liveBookings = bookings.filter((b) => b.status !== "cancelled");
+
   async function createWholeHouseBooking() {
-    if (!datesChosen) {
-      setError("Pick check-in and check-out dates first");
-      return;
-    }
-    if (timelineRooms.length === 0) {
-      setError("This house has no rooms yet");
-      return;
+    if (!datesChosen) return setError("Pick check-in and check-out dates first");
+    if (timelineRooms.length === 0) return setError("This house has no bookable rooms yet");
+    if (availability && !availability.rooms.every((r) => r.available)) {
+      return setError("Some rooms are already booked for these dates");
     }
     const missing = timelineRooms.find((r) => !(roomGuests[r.id]?.full_name || "").trim());
-    if (missing) {
-      setError(`Enter the guest name for room ${missing.name}`);
-      return;
-    }
+    if (missing) return setError(`Enter the guest name for room ${missing.name}`);
+
+    setSubmitting(true);
     try {
       const rooms = [];
       for (const r of timelineRooms) {
@@ -252,12 +334,8 @@ export default function FrontDesk() {
           company_id: rg.company_id ? Number(rg.company_id) : null,
         };
         let guestId = rg.guest_id;
-        if (guestId) {
-          await client.put(`/api/guests/${guestId}`, guestPayload);
-        } else {
-          const res = await client.post("/api/guests", guestPayload);
-          guestId = res.data.id;
-        }
+        if (guestId) await client.put(`/api/guests/${guestId}`, guestPayload);
+        else guestId = (await client.post("/api/guests", guestPayload)).data.id;
         rooms.push({
           space_id: r.id,
           guest_id: guestId,
@@ -277,50 +355,9 @@ export default function FrontDesk() {
       loadBookings(houseId);
     } catch (err) {
       setError(errorMessage(err, "Could not create the bookings"));
+    } finally {
+      setSubmitting(false);
     }
-  }
-
-  function renderRoomGuestsCol() {
-    return (
-      <div className="booking-col">
-        <div className="booking-col-title">Guest for each room</div>
-        <datalist id="room-guest-names">
-          {guests.map((g) => <option key={g.id} value={g.full_name} />)}
-        </datalist>
-        {timelineRooms.length === 0 && <p className="muted">This house has no rooms yet.</p>}
-        <div className="room-guest-list">
-          {timelineRooms.map((r) => {
-            const rg = roomGuests[r.id] || emptyRoomGuest();
-            return (
-              <div key={r.id} className="room-guest-card">
-                <div className="room-guest-head">{r.name}</div>
-                <div className="booking-grid2">
-                  <input className="span-2" list="room-guest-names" placeholder="Guest name" value={rg.full_name}
-                    onChange={(e) => pickRoomGuestName(r.id, e.target.value)} />
-                  <input placeholder="Phone" value={rg.phone}
-                    onChange={(e) => setRoomGuest(r.id, { phone: e.target.value })} />
-                  <input placeholder="Email" value={rg.email}
-                    onChange={(e) => setRoomGuest(r.id, { email: e.target.value })} />
-                  <CustomDropdown placeholder="ID proof type" value={rg.id_proof_type || null} allowCustom={false}
-                    options={proofTypeOptions}
-                    onChange={(v) => setRoomGuest(r.id, { id_proof_type: v })} />
-                  <input placeholder="ID proof number" value={rg.id_proof_number}
-                    onChange={(e) => setRoomGuest(r.id, { id_proof_number: e.target.value })} />
-                  <div className="span-2">
-                    <CustomDropdown placeholder="No company" value={rg.company_id || null} allowCustom={false}
-                      options={companies.map((c) => ({ value: String(c.id), label: c.name }))}
-                      onChange={(v) => setRoomGuest(r.id, { company_id: v })} />
-                  </div>
-                  <input className="span-2" type="number" min="0" step="0.01" placeholder="Stay amount for this room (₹)"
-                    value={rg.stay_amount}
-                    onChange={(e) => setRoomGuest(r.id, { stay_amount: e.target.value })} />
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-    );
   }
 
   async function createBooking(e) {
@@ -330,30 +367,19 @@ export default function FrontDesk() {
       await createWholeHouseBooking();
       return;
     }
-    if (!guestForm.full_name.trim()) {
-      setError("Enter the guest's name");
-      return;
-    }
-    if (!form.check_in_date || !form.check_out_date || form.check_out_date <= form.check_in_date) {
-      setError("Choose a check-out date after check-in");
-      return;
-    }
-    if (form.space_ids.length === 0) {
-      setError("Select at least one room");
-      return;
-    }
+    if (!guestForm.full_name.trim()) return setError("Enter the guest's name");
+    if (!datesChosen) return setError("Choose a check-out date after check-in");
+    if (form.space_ids.length === 0) return setError("Select at least one room");
+
+    setSubmitting(true);
     try {
       const guestPayload = {
         ...guestForm,
         company_id: guestForm.company_id ? Number(guestForm.company_id) : null,
       };
       let guestId = selectedGuestId;
-      if (guestId) {
-        await client.put(`/api/guests/${guestId}`, guestPayload);
-      } else {
-        const res = await client.post("/api/guests", guestPayload);
-        guestId = res.data.id;
-      }
+      if (guestId) await client.put(`/api/guests/${guestId}`, guestPayload);
+      else guestId = (await client.post("/api/guests", guestPayload)).data.id;
 
       await client.post("/api/bookings", {
         ...form,
@@ -366,23 +392,11 @@ export default function FrontDesk() {
       loadGuests();
       loadBookings(houseId);
     } catch (err) {
-      setError(err.response?.data?.detail || "Could not create booking");
+      setError(errorMessage(err, "Could not create booking"));
+    } finally {
+      setSubmitting(false);
     }
   }
-
-  async function doAction(bookingId, action) {
-    await client.post(`/api/bookings/${bookingId}/${action}`);
-    loadBookings(houseId);
-  }
-
-  const datesChosen = form.check_in_date && form.check_out_date && form.check_out_date > form.check_in_date;
-  const isWhole = form.booking_type === "whole_house";
-
-  const todayIso = isoOf(new Date());
-  const timelineDays = Array.from({ length: TIMELINE_DAYS }, (_, i) => addDays(timelineStart, i));
-  const currentHouse = houses.find((h) => h.id === houseId);
-  const timelineRooms = currentHouse ? currentHouse.spaces.filter((s) => s.kind === "room") : [];
-  const liveBookings = bookings.filter((b) => b.status !== "cancelled");
 
   function bookingsForRoom(room) {
     return liveBookings.filter((b) => b.booking_type === "whole_house" || (b.room_ids || []).includes(room.id));
@@ -392,7 +406,6 @@ export default function FrontDesk() {
     return bookingsForRoom(room).some((b) => b.check_in_date <= day && day < b.check_out_date);
   }
 
-  // One bar per booking for this room, clipped to the visible window (start/end are day indexes).
   function barsFor(room) {
     return bookingsForRoom(room)
       .map((b) => ({
@@ -402,41 +415,76 @@ export default function FrontDesk() {
       }))
       .filter((x) => x.end > x.start);
   }
+
+  const q = search.trim().toLowerCase();
+  const visibleBookings = bookings.filter((b) => {
+    if (statusFilter !== "all" && b.status !== statusFilter) return false;
+    if (!q) return true;
+    return [b.booking_code, b.guest_name, ...(b.room_names || [])]
+      .some((v) => String(v ?? "").toLowerCase().includes(q));
+  });
+
   return (
     <div>
       <PageTitle title="Front Desk">
-        <button type="button" onClick={() => openBookingModal()}>+ New booking</button>
+        <div style={{ width: 200 }}>
+          <CustomDropdown
+            value={houseId ? String(houseId) : null}
+            allowCustom={false}
+            placeholder="Select property"
+            options={houses.map((h) => ({ value: String(h.id), label: h.name }))}
+            onChange={(v) => setHouseId(Number(v))}
+          />
+        </div>
+        <button type="button" onClick={() => openBookingModal()}>
+          <Plus size={15} /> New Booking
+        </button>
       </PageTitle>
 
-      <section className="card">
-        <div className="tl-toolbar">
-          <div className="tl-nav">
-            <button type="button" className="secondary-btn" aria-label="Previous week"
-              onClick={() => setTimelineStart(addDays(timelineStart, -7))}>&lsaquo;</button>
-            <strong className="tl-range">{formatShort(timelineStart)} to {formatShort(addDays(timelineStart, TIMELINE_DAYS - 1))}</strong>
-            <button type="button" className="secondary-btn" aria-label="Next week"
-              onClick={() => setTimelineStart(addDays(timelineStart, 7))}>&rsaquo;</button>
-            <button type="button" className="link-btn" onClick={() => setTimelineStart(isoOf(new Date()))}>Today</button>
-            <div className="tl-house">
-              <CustomDropdown value={houseId ? String(houseId) : null} allowCustom={false}
-                placeholder="Select house"
-                options={houses.map((h) => ({ value: String(h.id), label: h.name }))}
-                onChange={(v) => setHouseId(Number(v))} />
-            </div>
+      {error && !showBookingModal && <div className="error-box">{error}</div>}
+
+      {/* Tape Chart Card (Pinned Top) */}
+      <section className="ui-card" style={{ flexShrink: 0 }}>
+        <div className="ui-toolbar">
+          <div className="ui-toolbar-left">
+            <button
+              type="button"
+              className="icon-btn"
+              style={{ width: 32, height: 32 }}
+              aria-label="Previous week"
+              onClick={() => setTimelineStart(addDays(timelineStart, -7))}
+            >
+              <ChevronLeft size={16} />
+            </button>
+            <strong style={{ fontFamily: "var(--font-display)", fontSize: 13.5, minWidth: 160, textAlign: "center" }}>
+              {formatShort(timelineStart)} — {formatShort(addDays(timelineStart, TIMELINE_DAYS - 1))}
+            </strong>
+            <button
+              type="button"
+              className="icon-btn"
+              style={{ width: 32, height: 32 }}
+              aria-label="Next week"
+              onClick={() => setTimelineStart(addDays(timelineStart, 7))}
+            >
+              <ChevronRight size={16} />
+            </button>
+            <button type="button" className="ui-btn-sm ui-btn-ghost" onClick={() => setTimelineStart(localDateISO())}>
+              Today
+            </button>
           </div>
-          <div className="tl-legend">
-            <span><i className="tl-swatch booked" />Booked</span>
-            <span><i className="tl-swatch checked_in" />Checked in</span>
-            <span><i className="tl-swatch checked_out" />Checked out</span>
-            <span className="muted">Click an empty day to book that room</span>
+          <div className="ui-toolbar-right" style={{ gap: 14, fontSize: 12, color: "var(--text-muted)" }}>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}><i className="tl-swatch booked" style={{ background: "#0284c7" }} />Booked</span>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}><i className="tl-swatch checked_in" style={{ background: "var(--brand)" }} />In-house</span>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}><i className="tl-swatch checked_out" />Checked out</span>
+            <span>Click bar to inspect · empty cell to book</span>
           </div>
         </div>
 
-        <div className="tl-wrap">
+        <div className="tl-wrap" style={{ margin: 0, borderRadius: 0, border: "none", maxHeight: "34vh", overflow: "auto" }}>
           <div className="tl-grid">
-            <div className="tl-head" style={{ gridRow: 1, gridColumn: 1 }}>Room</div>
+            <div className="tl-head tl-corner" style={{ gridRow: 1, gridColumn: 1 }}>Room</div>
             {timelineDays.map((d, i) => (
-              <div key={d} className={`tl-head${d === todayIso ? " today" : ""}`} style={{ gridRow: 1, gridColumn: i + 2 }}>
+              <div key={d} className={`tl-head tl-day-head${d === todayIso ? " today" : ""}`} style={{ gridRow: 1, gridColumn: i + 2 }}>
                 {parseIso(d).toLocaleDateString("en-GB", { weekday: "short" })}
                 <br />
                 {parseIso(d).getDate()}
@@ -447,102 +495,359 @@ export default function FrontDesk() {
               const row = ri + 2;
               return (
                 <div key={room.id} style={{ display: "contents" }}>
-                  <div className="tl-room" style={{ gridRow: row, gridColumn: 1 }}>{room.name}</div>
+                  <div className="tl-room tl-room-cell" style={{ gridRow: row, gridColumn: 1 }}>{room.name}</div>
                   {timelineDays.map((d, i) => {
                     const busy = roomBusyOn(room, d);
                     return (
-                      <button key={d} type="button" className="tl-cell" disabled={busy}
-                        title={busy ? "Booked" : "Book this room"}
+                      <button
+                        key={d}
+                        type="button"
+                        className={`tl-cell${d === todayIso ? " today" : ""}`}
+                        disabled={busy}
+                        title={busy ? "Occupied" : `Book ${room.name} from ${d}`}
                         style={{ gridRow: row, gridColumn: i + 2 }}
                         onClick={() => openBookingModal({
                           booking_type: "rooms",
                           space_ids: [room.id],
                           check_in_date: d,
                           check_out_date: addDays(d, 1),
-                        })} />
+                        })}
+                      />
                     );
                   })}
                   {barsFor(room).map(({ b, start, end }) => (
-                    <div key={`${room.id}-${b.id}`} className={`tl-bar ${b.status}`}
-                      style={{ gridRow: row, gridColumn: `${start + 2} / ${end + 2}` }}>
-                      {b.guest_name || "Booking"}
+                    <div
+                      key={`${room.id}-${b.id}`}
+                      role="button"
+                      tabIndex={0}
+                      className={`tl-bar ${b.status} tl-bar-${b.status}`}
+                      style={{ gridRow: row, gridColumn: `${start + 2} / ${end + 2}` }}
+                      onClick={() => openBookingDrawer(b)}
+                      onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") openBookingDrawer(b); }}
+                      title={`${b.guest_name || "Guest"} · ${b.booking_code} (${b.status})`}
+                    >
+                      {b.guest_name || b.booking_code}
                     </div>
                   ))}
                 </div>
               );
             })}
           </div>
+          {!loading && timelineRooms.length === 0 && (
+            <EmptyState icon={BedDouble} title="No bookable rooms" description="Add rooms under Houses & Rooms to populate the calendar." />
+          )}
         </div>
-        {timelineRooms.length === 0 && <p className="muted">This house has no rooms yet.</p>}
       </section>
 
-      <section className="card">
-        <h3>Bookings for this house</h3>
-        <div className="scroll-card-body">
-        <table className="simple-table">
-          <thead>
-            <tr>
-              <th>Code</th><th>Guest</th><th>Rooms</th><th>Check-in</th><th>Check-out</th>
-              <th>Type</th><th>Stay amount</th><th>Status</th><th></th>
-            </tr>
-          </thead>
-          <tbody>
-            {bookings.map((b) => (
-              <tr key={b.id}>
-                <td>{b.booking_code}</td>
-                <td>{b.guest_name || "-"}</td>
-                <td>{b.booking_type === "whole_house" ? "All rooms" : (b.room_names.join(", ") || "-")}</td>
-                <td>{b.check_in_date}</td>
-                <td>{b.check_out_date}</td>
-                <td>{b.booking_type === "whole_house" ? "Whole house" : "Rooms"}</td>
-                <td>
-                  {b.stay_amount != null ? money(b.stay_amount)
-                    : b.price_per_night != null ? `${money(b.price_per_night)} / night` : "-"}
-                </td>
-                <td><StatusBadge status={b.status} /></td>
-                <td>
-                  {b.status === "booked" && <button className="link-btn" onClick={() => doAction(b.id, "check-in")}>Check-in</button>}
-                  {b.status === "checked_in" && <button className="link-btn" onClick={() => doAction(b.id, "check-out")}>Check-out</button>}
-                  {b.status === "booked" && <button className="link-btn danger" onClick={() => doAction(b.id, "cancel")}>Cancel</button>}
-                </td>
-              </tr>
-            ))}
-            {bookings.length === 0 && (
-              <tr><td colSpan={9} className="muted">No bookings for this house yet.</td></tr>
+      {/* Bookings List Card (Fills Remaining Height, Internal Scroll) */}
+      <section className="ui-card ui-card-fill">
+        <div className="ui-toolbar">
+          <div className="ui-toolbar-left">
+            <div className="ui-search-wrap">
+              <span className="ui-search-icon"><Search size={15} /></span>
+              <input
+                placeholder="Search code, guest, or room…"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </div>
+            <div className="ui-chips" role="tablist" aria-label="Booking status filter">
+              {STATUS_CHIPS.map((c) => (
+                <button
+                  key={c.value}
+                  type="button"
+                  role="tab"
+                  aria-selected={statusFilter === c.value}
+                  className={`ui-chip${statusFilter === c.value ? " active" : ""}`}
+                  onClick={() => setStatusFilter(c.value)}
+                >
+                  {c.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="ui-toolbar-right">
+            <span className="ui-card-count">{visibleBookings.length} booking{visibleBookings.length === 1 ? "" : "s"}</span>
+          </div>
+        </div>
+
+        <div className="ui-card-body">
+          {visibleBookings.length === 0 ? (
+            <EmptyState
+              icon={CalendarCheck}
+              title="No bookings match"
+              description="Click an empty cell in the timeline or use New Booking above."
+            />
+          ) : (
+            <table className="ui-table">
+              <thead>
+                <tr>
+                  <th>Code</th>
+                  <th>Guest</th>
+                  <th>Rooms</th>
+                  <th>Stay Dates</th>
+                  <th>Type</th>
+                  <th className="num">Amount</th>
+                  <th>Status</th>
+                  <th className="actions">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {visibleBookings.map((b) => (
+                  <tr
+                    key={b.id}
+                    className={`clickable${activeBooking?.id === b.id ? " selected" : ""}`}
+                    onClick={() => openBookingDrawer(b)}
+                  >
+                    <td style={{ fontWeight: 700, fontFamily: "var(--font-display)" }}>{b.booking_code}</td>
+                    <td>
+                      <div className="ui-name-cell">
+                        <span className="ui-avatar">{initialsOf(b.guest_name)}</span>
+                        <span>{b.guest_name || "—"}</span>
+                      </div>
+                    </td>
+                    <td>{b.booking_type === "whole_house" ? "All rooms" : (b.room_names?.join(", ") || "—")}</td>
+                    <td className="muted" style={{ fontSize: 12.5 }}>{b.check_in_date} → {b.check_out_date}</td>
+                    <td>{b.booking_type === "whole_house" ? "Whole house" : "Rooms"}</td>
+                    <td className="num" style={{ fontWeight: 600 }}>
+                      {b.stay_amount != null ? money(b.stay_amount)
+                        : b.price_per_night != null ? `${money(b.price_per_night)} / nt` : "—"}
+                    </td>
+                    <td><StatusBadge status={b.status} /></td>
+                    <td className="actions">
+                      <div className="ui-row-actions" onClick={(e) => e.stopPropagation()}>
+                        {b.status === "booked" && (
+                          <button type="button" className="ui-btn-sm ui-btn-success" onClick={() => requestAction(b, "check-in")}>
+                            <LogIn size={13} /> Check in
+                          </button>
+                        )}
+                        {b.status === "checked_in" && (
+                          <button type="button" className="ui-btn-sm" onClick={() => requestAction(b, "check-out")}>
+                            <LogOut size={13} /> Check out
+                          </button>
+                        )}
+                        {b.status === "booked" && (
+                          <button type="button" className="ui-btn-sm ui-btn-ghost" style={{ color: "var(--danger-solid)" }} onClick={() => requestAction(b, "cancel")}>
+                            Cancel
+                          </button>
+                        )}
+                        {b.status !== "booked" && b.status !== "checked_in" && (
+                          <button type="button" className="ui-btn-sm ui-btn-ghost" onClick={() => openBookingDrawer(b)}>
+                            View
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </section>
+
+      {/* Slide-Over Reservation Drawer (Mews / Cloudbeds Pattern) */}
+      <Drawer
+        open={Boolean(activeBooking)}
+        onClose={() => setActiveBooking(null)}
+        title={activeBooking ? `${activeBooking.guest_name || "Guest"}` : "Booking"}
+        subtitle={activeBooking ? `${activeBooking.booking_code} · ${activeBooking.check_in_date} → ${activeBooking.check_out_date}` : ""}
+        badge={activeBooking ? <StatusBadge status={activeBooking.status} /> : null}
+        quickActions={activeBooking && (
+          <>
+            {activeBooking.status === "booked" && (
+              <button type="button" className="ui-btn-sm ui-btn-success" onClick={() => requestAction(activeBooking, "check-in")}>
+                <LogIn size={14} /> Check In
+              </button>
             )}
-          </tbody>
-        </table>
-        </div>
-      </section>
-
-      {showBookingModal && (
-        <div className="modal-overlay" onClick={closeBookingModal}>
-          <div className="modal-box booking-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <h3>New booking</h3>
-              <div className="modal-header-actions">
-                <button type="button" className="secondary-btn" onClick={() => setShowGuestModal(true)}>Guest master</button>
-                <button type="button" className="secondary-btn" onClick={closeBookingModal}>Close</button>
+            {activeBooking.status === "checked_in" && (
+              <button type="button" className="ui-btn-sm" onClick={() => requestAction(activeBooking, "check-out")}>
+                <LogOut size={14} /> Check Out
+              </button>
+            )}
+            <button type="button" className="ui-btn-sm ui-btn-ghost" onClick={() => { setActiveBooking(null); navigate("/billing"); }}>
+              <Receipt size={14} /> Go to Billing
+            </button>
+            {activeBooking.status === "booked" && (
+              <button type="button" className="ui-btn-sm danger-outline-btn" style={{ marginLeft: "auto" }} onClick={() => requestAction(activeBooking, "cancel")}>
+                <Ban size={14} /> Cancel
+              </button>
+            )}
+          </>
+        )}
+        tabs={activeBooking && (
+          <>
+            <button type="button" className={`drawer-tab${drawerTab === "details" ? " active" : ""}`} onClick={() => setDrawerTab("details")}>
+              Stay Details
+            </button>
+            <button type="button" className={`drawer-tab${drawerTab === "folio" ? " active" : ""}`} onClick={() => setDrawerTab("folio")}>
+              Folio
+            </button>
+            <button type="button" className={`drawer-tab${drawerTab === "orders" ? " active" : ""}`} onClick={() => setDrawerTab("orders")}>
+              Room Service ({drawerOrders.length})
+            </button>
+          </>
+        )}
+      >
+        {drawerErr && <div className="error-box">{drawerErr}</div>}
+        {activeBooking && drawerTab === "details" && (
+          <div className="ui-info-grid">
+            <div>
+              <div className="ui-info-label">Booking Code</div>
+              <div className="ui-info-val">{activeBooking.booking_code}</div>
+            </div>
+            <div>
+              <div className="ui-info-label">Status</div>
+              <div className="ui-info-val"><StatusBadge status={activeBooking.status} /></div>
+            </div>
+            <div>
+              <div className="ui-info-label">Rooms</div>
+              <div className="ui-info-val">
+                {activeBooking.booking_type === "whole_house" ? "Whole House" : (activeBooking.room_names?.join(", ") || "—")}
               </div>
             </div>
-
-            {selectedGuestId && (
-              <div className="booking-guest-strip">
-                <span>
-                  <span className="muted">Guest:</span> {guestForm.full_name}{guestForm.phone ? ` · ${guestForm.phone}` : ""}
-                </span>
-                <button type="button" className="link-btn" onClick={clearGuest}>Clear guest</button>
+            <div>
+              <div className="ui-info-label">Stay Nights</div>
+              <div className="ui-info-val">{Math.max(1, dayDiff(activeBooking.check_in_date, activeBooking.check_out_date))} night(s)</div>
+            </div>
+            <div>
+              <div className="ui-info-label">Check-in</div>
+              <div className="ui-info-val">{activeBooking.check_in_date}</div>
+            </div>
+            <div>
+              <div className="ui-info-label">Check-out</div>
+              <div className="ui-info-val">{activeBooking.check_out_date}</div>
+            </div>
+            <div>
+              <div className="ui-info-label">Actual Check-in</div>
+              <div className="ui-info-val">{activeBooking.actual_check_in ? new Date(activeBooking.actual_check_in).toLocaleString() : "—"}</div>
+            </div>
+            <div>
+              <div className="ui-info-label">Actual Check-out</div>
+              <div className="ui-info-val">{activeBooking.actual_check_out ? new Date(activeBooking.actual_check_out).toLocaleString() : "—"}</div>
+            </div>
+            {activeBooking.group_code && (
+              <div style={{ gridColumn: "span 2" }}>
+                <div className="ui-info-label">Group / Bill Mode</div>
+                <div className="ui-info-val">{activeBooking.group_code} ({activeBooking.bill_mode || "separate"})</div>
               </div>
             )}
+          </div>
+        )}
 
-            {error && <div className="error-box">{error}</div>}
+        {activeBooking && drawerTab === "folio" && (
+          drawerBill ? (
+            <div className="folio-summary">
+              <div className="folio-line"><span>Room charges</span><span>{money(drawerBill.room_charges)}</span></div>
+              <div className="folio-line"><span>Extra charges</span><span>{money(drawerBill.extra_charges)}</span></div>
+              <div className="folio-line"><span>Room service</span><span>{money(drawerBill.restaurant_charges)}</span></div>
+              <div className="folio-line"><span>Discount</span><span>- {money(drawerBill.discount_amount)}</span></div>
+              <div className="folio-line"><span>Tax ({drawerBill.tax_percent}%)</span><span>{money(drawerBill.tax_amount)}</span></div>
+              <div className="folio-line total"><span>Grand Total</span><span>{money(drawerBill.total_amount)}</span></div>
+              <div className={`folio-line ${drawerBill.balance_due > 0 ? "due" : "paid"}`}>
+                <span>Balance Due</span><span>{money(drawerBill.balance_due)}</span>
+              </div>
+            </div>
+          ) : (
+            <p className="muted">No folio available for this booking.</p>
+          )
+        )}
 
-            <form className="booking-form" onSubmit={createBooking}>
-              {!isWhole && (
-              <div className="booking-name-row">
-                <div className="guest-typeahead">
+        {activeBooking && drawerTab === "orders" && (
+          <div className="ui-card">
+            <table className="ui-table">
+              <thead><tr><th>#</th><th>Items</th><th className="num">Amount</th><th>Status</th></tr></thead>
+              <tbody>
+                {drawerOrders.map((o) => (
+                  <tr key={o.id}>
+                    <td>#{o.id}</td>
+                    <td>{o.items.map((it) => `${it.menu_item_name} ×${it.qty}`).join(", ")}</td>
+                    <td className="num">{money(o.total)}</td>
+                    <td><StatusBadge status={o.status} /></td>
+                  </tr>
+                ))}
+                {drawerOrders.length === 0 && (
+                  <tr><td colSpan={4} className="muted" style={{ textAlign: "center", padding: 18 }}>No room-service orders yet.</td></tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Drawer>
+
+      {/* In-app Confirm Dialog (Check-in / Check-out / Cancel) */}
+      <ConfirmDialog
+        open={Boolean(confirmAction)}
+        title={confirmAction?.label}
+        message={confirmAction?.desc}
+        confirmLabel={confirmAction?.label}
+        danger={confirmAction?.danger}
+        busy={actionBusy}
+        onConfirm={executeBookingAction}
+        onCancel={() => setConfirmAction(null)}
+      />
+
+      {/* New Booking Modal */}
+      <Modal
+        open={showBookingModal}
+        onClose={closeBookingModal}
+        title="New Reservation"
+        size="wide"
+        footer={
+          <>
+            <button type="button" className="ui-btn-ghost" onClick={() => setShowGuestModal(true)} style={{ marginRight: "auto" }}>
+              <Users size={14} /> Guest Directory
+            </button>
+            <button type="button" className="ui-btn-ghost" onClick={closeBookingModal}>Cancel</button>
+            <button type="submit" form="hms-new-booking-form" disabled={submitting}>
+              {submitting ? "Booking…" : "Confirm Booking"}
+            </button>
+          </>
+        }
+      >
+        <form id="hms-new-booking-form" onSubmit={createBooking} style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+          {error && <div className="error-box">{error}</div>}
+
+          <div className="ui-form-grid cols-3">
+            <div className="ui-field">
+              <label>Booking Type</label>
+              <CustomDropdown
+                value={form.booking_type}
+                allowCustom={false}
+                options={BOOKING_TYPE_OPTIONS}
+                onChange={(v) => setForm({ ...form, booking_type: v, space_ids: [] })}
+              />
+            </div>
+            <div className="ui-field">
+              <label>Check-in Date</label>
+              <CalendarPicker
+                placeholder="Pick check-in"
+                value={form.check_in_date}
+                onChange={(v) => setForm({
+                  ...form,
+                  check_in_date: v,
+                  check_out_date: form.check_out_date && form.check_out_date <= v ? "" : form.check_out_date,
+                })}
+              />
+            </div>
+            <div className="ui-field">
+              <label>Check-out Date</label>
+              <CalendarPicker
+                placeholder="Pick check-out"
+                value={form.check_out_date}
+                minDate={form.check_in_date ? addDays(form.check_in_date, 1) : undefined}
+                onChange={(v) => setForm({ ...form, check_out_date: v })}
+              />
+            </div>
+          </div>
+
+          {!isWhole ? (
+            <>
+              <div className="ui-form-grid">
+                <div className="ui-field" style={{ position: "relative" }}>
+                  <label>Guest Name *</label>
                   <input
-                    placeholder="Guest name"
+                    placeholder="Type guest name or pick from directory"
                     value={guestForm.full_name}
                     onChange={(e) => {
                       const v = e.target.value;
@@ -554,191 +859,226 @@ export default function FrontDesk() {
                     onBlur={() => setTimeout(() => setShowSuggestions(false), 150)}
                   />
                   {showSuggestions && nameSuggestions.length > 0 && (
-                    <div className="typeahead-suggestions">
+                    <div className="typeahead-suggestions" style={{ width: "100%" }}>
                       {nameSuggestions.map((g) => (
                         <div key={g.id} className="typeahead-item" onMouseDown={() => selectGuest(g)}>
-                          {g.full_name}{g.company_name ? ` (${g.company_name})` : ""}
-                          {g.phone ? <span className="muted"> &middot; {g.phone}</span> : null}
+                          <strong>{g.full_name}</strong>{g.company_name ? ` (${g.company_name})` : ""}
+                          {g.phone ? <span className="muted"> · {g.phone}</span> : null}
                         </div>
                       ))}
                     </div>
                   )}
                 </div>
-              </div>
-              )}
-
-              <div className="booking-cols">
-                {isWhole ? renderRoomGuestsCol() : (
-                <div className="booking-col">
-                  <div className="booking-col-title">Guest details</div>
-                  <div className="booking-grid2">
-                    <input placeholder="Phone" value={guestForm.phone}
-                      onChange={(e) => setGuestForm({ ...guestForm, phone: e.target.value })} />
-                    <input placeholder="Email" value={guestForm.email}
-                      onChange={(e) => setGuestForm({ ...guestForm, email: e.target.value })} />
-                    <SmartSelect placeholder="ID proof type" value={guestForm.id_proof_type} options={proofTypeOptions}
-                      onChange={(v) => setGuestForm({ ...guestForm, id_proof_type: v })} />
-                    <input placeholder="ID proof number" value={guestForm.id_proof_number}
-                      onChange={(e) => setGuestForm({ ...guestForm, id_proof_number: e.target.value })} />
-                    <input className="span-2" placeholder="Address" value={guestForm.address}
-                      onChange={(e) => setGuestForm({ ...guestForm, address: e.target.value })} />
-                    <input className="span-2" placeholder="Preferences / notes" value={guestForm.preferences}
-                      onChange={(e) => setGuestForm({ ...guestForm, preferences: e.target.value })} />
-                    <select className="span-2" value={guestForm.company_id}
-                      onChange={(e) => setGuestForm({ ...guestForm, company_id: e.target.value })}>
-                      <option value="">No company</option>
-                      {companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-                    </select>
-                  </div>
-                  {selectedGuestId && (
-                    <span className="muted">Editing an existing guest &mdash; changes here update their master record.</span>
-                  )}
+                <div className="ui-field">
+                  <label>Phone</label>
+                  <input placeholder="Phone number" value={guestForm.phone} onChange={(e) => setGuestForm({ ...guestForm, phone: e.target.value })} />
                 </div>
+                <div className="ui-field">
+                  <label>Email</label>
+                  <input placeholder="Email address" value={guestForm.email} onChange={(e) => setGuestForm({ ...guestForm, email: e.target.value })} />
+                </div>
+                <div className="ui-field">
+                  <label>Company</label>
+                  <CustomDropdown
+                    placeholder="No company"
+                    value={guestForm.company_id || null}
+                    allowCustom={false}
+                    options={companies.map((c) => ({ value: String(c.id), label: c.name }))}
+                    onChange={(v) => setGuestForm({ ...guestForm, company_id: v || "" })}
+                  />
+                </div>
+                <div className="ui-field">
+                  <label>ID Proof Type</label>
+                  <CustomDropdown
+                    placeholder="Select ID type"
+                    value={guestForm.id_proof_type || null}
+                    allowCustom
+                    options={proofTypeOptions}
+                    onChange={(v) => setGuestForm({ ...guestForm, id_proof_type: v || "" })}
+                  />
+                </div>
+                <div className="ui-field">
+                  <label>ID Proof Number</label>
+                  <input placeholder="Document number" value={guestForm.id_proof_number} onChange={(e) => setGuestForm({ ...guestForm, id_proof_number: e.target.value })} />
+                </div>
+                <div className="ui-field">
+                  <label>Total Stay Amount (₹)</label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    placeholder="e.g. 4500"
+                    value={form.stay_amount}
+                    onChange={(e) => setForm({ ...form, stay_amount: e.target.value })}
+                  />
+                </div>
+                <div className="ui-field">
+                  <label>Bill To</label>
+                  <div className="ui-chips" style={{ width: "fit-content" }}>
+                    <button type="button" className={`ui-chip${form.billed_to === "guest" ? " active" : ""}`} onClick={() => setForm({ ...form, billed_to: "guest" })}>Guest</button>
+                    <button type="button" className={`ui-chip${form.billed_to === "company" ? " active" : ""}`} onClick={() => setForm({ ...form, billed_to: "company" })}>Company</button>
+                  </div>
+                </div>
+                <div className="ui-field">
+                  <label>Address</label>
+                  <textarea rows={2} placeholder="Guest address" value={guestForm.address} onChange={(e) => setGuestForm({ ...guestForm, address: e.target.value })} style={{ minHeight: 54 }} />
+                </div>
+                <div className="ui-field">
+                  <label>Preferences / Notes</label>
+                  <textarea rows={2} placeholder="Special requests" value={guestForm.preferences} onChange={(e) => setGuestForm({ ...guestForm, preferences: e.target.value })} style={{ minHeight: 54 }} />
+                </div>
+              </div>
+
+              <div>
+                <div className="ui-info-label" style={{ marginBottom: 8 }}>Available Rooms for Selected Dates</div>
+                {!datesChosen ? (
+                  <p className="muted" style={{ margin: 0 }}>Pick check-in and check-out dates above to see available rooms.</p>
+                ) : availability && availability.rooms.length > 0 ? (
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(190px, 1fr))", gap: 8 }}>
+                    {availability.rooms.map((r) => {
+                      const picked = form.space_ids.includes(r.space_id);
+                      return (
+                        <button
+                          key={r.space_id}
+                          type="button"
+                          disabled={!r.available}
+                          className={picked ? "" : "ui-btn-ghost"}
+                          style={{
+                            justifyContent: "space-between",
+                            padding: "10px 12px",
+                            borderRadius: 10,
+                            opacity: r.available ? 1 : 0.5,
+                          }}
+                          onClick={() => setForm((f) => ({ ...f, space_ids: picked ? [] : [r.space_id] }))}
+                        >
+                          <span style={{ fontWeight: 700 }}>{r.name}</span>
+                          <span style={{ fontSize: 11 }}>{r.available ? (picked ? "Selected" : "Free") : "Booked"}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="muted" style={{ margin: 0 }}>No rooms available.</p>
                 )}
-
-                <div className="booking-col">
-                  <div className="booking-col-title">Stay</div>
-                  <CustomDropdown value={form.booking_type} allowCustom={false} options={BOOKING_TYPE_OPTIONS}
-                    onChange={(v) => setForm({ ...form, booking_type: v, space_ids: [] })} />
-                  <div className="booking-grid2">
-                    <CalendarPicker placeholder="Check-in date" value={form.check_in_date}
-                      onChange={(v) => setForm({
-                        ...form,
-                        check_in_date: v,
-                        check_out_date: form.check_out_date && form.check_out_date <= v ? "" : form.check_out_date,
-                      })} />
-                    <CalendarPicker placeholder="Check-out date" value={form.check_out_date}
-                      minDate={isoPlusOneDay(form.check_in_date)}
-                      onChange={(v) => setForm({ ...form, check_out_date: v })} />
-                  </div>
-                  {!isWhole && (
-                    <input type="number" min="0" step="0.01" placeholder="Total stay amount (₹)" value={form.stay_amount}
-                      onChange={(e) => setForm({ ...form, stay_amount: e.target.value })} />
-                  )}
-
-                  <div className="booking-col-title">Bill</div>
-                  {isWhole && (
-                    <div className="bill-options">
-                      <label>
-                        <input type="radio" name="bill-mode" checked={form.bill_mode === "unified"}
-                          onChange={() => setForm({ ...form, bill_mode: "unified" })} />
-                        One unified bill for all rooms
-                      </label>
-                      <label>
-                        <input type="radio" name="bill-mode" checked={form.bill_mode === "separate"}
-                          onChange={() => setForm({ ...form, bill_mode: "separate" })} />
-                        Separate bill per room
-                      </label>
-                    </div>
-                  )}
-                  <div className="bill-options">
-                    <span className="muted">
-                      {isWhole && form.bill_mode === "unified"
-                        ? "Bill to (the first room's guest, or their company)"
-                        : "Bill to"}
-                    </span>
-                    <label>
-                      <input type="radio" name="bill-to" checked={form.billed_to === "guest"}
-                        onChange={() => setForm({ ...form, billed_to: "guest" })} />
-                      Guest
-                    </label>
-                    <label>
-                      <input type="radio" name="bill-to" checked={form.billed_to === "company"}
-                        onChange={() => setForm({ ...form, billed_to: "company" })} />
-                      Company
-                    </label>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="ui-form-grid">
+                <div className="ui-field">
+                  <label>Billing Mode</label>
+                  <div className="ui-chips" style={{ width: "fit-content" }}>
+                    <button type="button" className={`ui-chip${form.bill_mode === "unified" ? " active" : ""}`} onClick={() => setForm({ ...form, bill_mode: "unified" })}>One Unified Bill</button>
+                    <button type="button" className={`ui-chip${form.bill_mode === "separate" ? " active" : ""}`} onClick={() => setForm({ ...form, bill_mode: "separate" })}>Separate per Room</button>
                   </div>
                 </div>
-
-                <div className="booking-col booking-rooms-col">
-                  <div className="booking-col-title">Rooms for these dates</div>
-                  {!datesChosen && (
-                    <p className="muted">Pick check-in and check-out to see free rooms.</p>
-                  )}
-                  {datesChosen && form.booking_type === "rooms" && availability && availability.rooms.length === 0 && (
-                    <p className="muted">This house has no rooms yet.</p>
-                  )}
-                  {datesChosen && form.booking_type === "rooms" && availability && availability.rooms.length > 0 && (
-                    <div className="avail-list">
-                      {availability.rooms.map((r) => (
-                        <label key={r.space_id} className={`avail-row${r.available ? "" : " booked"}`}>
-                          <span className="avail-name">
-                            <input type="radio" name="booking-room" disabled={!r.available}
-                              checked={form.space_ids.includes(r.space_id)}
-                              onChange={() => toggleRoom(r.space_id)} />
-                            {r.name}
-                          </span>
-                          <span className="avail-status">
-                            {r.available
-                              ? "Free"
-                              : `Booked by ${r.booked_by || "guest"}, ${formatShort(r.booked_from)} to ${formatShort(r.booked_to)}`}
-                          </span>
-                        </label>
-                      ))}
-                    </div>
-                  )}
-                  {datesChosen && form.booking_type === "whole_house" && availability && (
-                    <p className="muted">
-                      {availability.rooms.every((r) => r.available)
-                        ? "The whole house is free for these dates."
-                        : "The whole house is not free: some rooms are booked for these dates."}
-                    </p>
-                  )}
+                <div className="ui-field">
+                  <label>Bill To</label>
+                  <div className="ui-chips" style={{ width: "fit-content" }}>
+                    <button type="button" className={`ui-chip${form.billed_to === "guest" ? " active" : ""}`} onClick={() => setForm({ ...form, billed_to: "guest" })}>Guest</button>
+                    <button type="button" className={`ui-chip${form.billed_to === "company" ? " active" : ""}`} onClick={() => setForm({ ...form, billed_to: "company" })}>Company</button>
+                  </div>
                 </div>
               </div>
-
-              <div className="modal-actions booking-footer">
-                <button type="button" className="secondary-btn" onClick={closeBookingModal}>Cancel</button>
-                <button type="submit">Book</button>
+              <datalist id="room-guest-names">
+                {guests.map((g) => <option key={g.id} value={g.full_name} />)}
+              </datalist>
+              <div style={{ display: "grid", gap: 10 }}>
+                {timelineRooms.map((r) => {
+                  const rg = roomGuests[r.id] || emptyRoomGuest();
+                  return (
+                    <div key={r.id} className="room-guest-card">
+                      <div className="room-guest-head">{r.name}</div>
+                      <div className="ui-form-grid cols-3">
+                        <div className="ui-field">
+                          <label>Guest Name *</label>
+                          <input list="room-guest-names" placeholder="Guest name" value={rg.full_name} onChange={(e) => pickRoomGuestName(r.id, e.target.value)} />
+                        </div>
+                        <div className="ui-field">
+                          <label>Phone</label>
+                          <input placeholder="Phone" value={rg.phone} onChange={(e) => setRoomGuest(r.id, { phone: e.target.value })} />
+                        </div>
+                        <div className="ui-field">
+                          <label>Stay Amount (₹)</label>
+                          <input type="number" min="0" step="0.01" placeholder="Amount" value={rg.stay_amount} onChange={(e) => setRoomGuest(r.id, { stay_amount: e.target.value })} />
+                        </div>
+                        <div className="ui-field">
+                          <label>Company</label>
+                          <CustomDropdown
+                            placeholder="No company"
+                            value={rg.company_id || null}
+                            allowCustom={false}
+                            options={companies.map((c) => ({ value: String(c.id), label: c.name }))}
+                            onChange={(v) => setRoomGuest(r.id, { company_id: v || "" })}
+                          />
+                        </div>
+                        <div className="ui-field">
+                          <label>ID Type</label>
+                          <CustomDropdown
+                            placeholder="ID proof type"
+                            value={rg.id_proof_type || null}
+                            allowCustom={false}
+                            options={proofTypeOptions}
+                            onChange={(v) => setRoomGuest(r.id, { id_proof_type: v || "" })}
+                          />
+                        </div>
+                        <div className="ui-field">
+                          <label>ID Number</label>
+                          <input placeholder="Document #" value={rg.id_proof_number} onChange={(e) => setRoomGuest(r.id, { id_proof_number: e.target.value })} />
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
-            </form>
+            </>
+          )}
+        </form>
+      </Modal>
+
+      {/* Guest Directory Picker Modal */}
+      <Modal open={showGuestModal} onClose={() => setShowGuestModal(false)} title="Guest Directory" size="wide">
+        <div style={{ display: "flex", gap: 10, marginBottom: 14, flexWrap: "wrap" }}>
+          <div className="ui-search-wrap" style={{ maxWidth: "none" }}>
+            <span className="ui-search-icon"><Search size={15} /></span>
+            <input placeholder="Search name or phone…" value={guestModalSearch} onChange={(e) => setGuestModalSearch(e.target.value)} />
+          </div>
+          <div style={{ width: 220 }}>
+            <CustomDropdown
+              value={guestModalCompany || "all"}
+              allowCustom={false}
+              options={[
+                { value: "all", label: "All companies" },
+                ...companies.map((c) => ({ value: String(c.id), label: c.name })),
+              ]}
+              onChange={(v) => setGuestModalCompany(v === "all" ? "" : v)}
+            />
           </div>
         </div>
-      )}
-
-      {showGuestModal && (
-        <div className="modal-overlay" onClick={() => setShowGuestModal(false)}>
-          <div className="modal-box guest-master-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <h3>Guest master</h3>
-              <div className="modal-header-actions">
-                <button type="button" className="secondary-btn" onClick={() => setShowGuestModal(false)}>Close</button>
-              </div>
-            </div>
-            <div className="guest-master-filters">
-              <input placeholder="Search name or phone..." value={guestModalSearch}
-                onChange={(e) => setGuestModalSearch(e.target.value)} />
-              <CustomDropdown value={guestModalCompany || "all"} allowCustom={false}
-                options={[
-                  { value: "all", label: "All companies" },
-                  ...companies.map((c) => ({ value: String(c.id), label: c.name })),
-                ]}
-                onChange={(v) => setGuestModalCompany(v === "all" ? "" : v)} />
-            </div>
-            <div className="guest-master-list">
-              <table>
-                <thead>
-                  <tr><th>Name</th><th>Phone</th><th>Company</th><th>ID Proof</th><th></th></tr>
-                </thead>
-                <tbody>
-                  {filteredModalGuests.map((g) => (
-                    <tr key={g.id}>
-                      <td>{g.full_name}</td>
-                      <td>{g.phone || "-"}</td>
-                      <td>{g.company_name || "-"}</td>
-                      <td>{g.id_proof_type || "-"}</td>
-                      <td><button type="button" className="secondary-btn" onClick={() => selectGuest(g)}>Select</button></td>
-                    </tr>
-                  ))}
-                  {filteredModalGuests.length === 0 && (
-                    <tr><td colSpan={5} className="muted">No guests match.</td></tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
+        <div className="ui-card" style={{ maxHeight: 400 }}>
+          <div className="ui-card-body">
+            <table className="ui-table">
+              <thead><tr><th>Name</th><th>Phone</th><th>Company</th><th>ID Proof</th><th className="actions"></th></tr></thead>
+              <tbody>
+                {filteredModalGuests.map((g) => (
+                  <tr key={g.id}>
+                    <td style={{ fontWeight: 600 }}>{g.full_name}</td>
+                    <td>{g.phone || "—"}</td>
+                    <td>{g.company_name || "—"}</td>
+                    <td>{g.id_proof_type || "—"}</td>
+                    <td className="actions">
+                      <button type="button" className="ui-btn-sm ui-btn-ghost" onClick={() => selectGuest(g)}>Select</button>
+                    </td>
+                  </tr>
+                ))}
+                {filteredModalGuests.length === 0 && (
+                  <tr><td colSpan={5} className="muted" style={{ textAlign: "center", padding: 20 }}>No matching guests.</td></tr>
+                )}
+              </tbody>
+            </table>
           </div>
         </div>
-      )}
+      </Modal>
     </div>
   );
 }

@@ -6,7 +6,7 @@ import StatusBadge from "../components/StatusBadge";
 import PageTitle from "../components/PageTitle";
 import useEscapeKey from "../hooks/useEscapeKey";
 import { errorMessage } from "../utils/errors";
-import { localDateISO } from "../utils/format";
+import { localDateISO, money } from "../utils/format";
 
 const PRESET_ASSET_NAMES = [
   "AC Unit", "Geyser / Water Heater", "Refrigerator", "Television",
@@ -226,7 +226,7 @@ function AssetRegisterTab({ areaOptions, assets, assetNameOptions, reloadAssets,
                 {a.notes && <div className="maint-note">{a.notes}</div>}
               </td>
               <td>{a.purchase_date || "-"}</td>
-              <td className="num">{a.purchase_price != null ? a.purchase_price : "-"}</td>
+              <td className="num">{a.purchase_price != null ? money(a.purchase_price) : "—"}</td>
               <td>{a.vendor_name || "-"}</td>
               <td><WarrantyBadge asset={a} /></td>
               <td>{a.serial_number || "-"}</td>

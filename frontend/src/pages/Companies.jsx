@@ -1,51 +1,50 @@
 import { useEffect, useState } from "react";
+import {
+  Briefcase,
+  Download,
+  Pencil,
+  Percent,
+  Plus,
+  Search,
+  Trash2,
+} from "lucide-react";
 import client from "../api/client";
 import PageTitle from "../components/PageTitle";
-import useEscapeKey from "../hooks/useEscapeKey";
 import StatusBadge from "../components/StatusBadge";
-import { money, localDateISO } from "../utils/format";
+import CustomDropdown from "../components/CustomDropdown";
+import Modal from "../components/Modal";
+import ConfirmDialog from "../components/ConfirmDialog";
+import EmptyState from "../components/EmptyState";
+import { localDateISO, money } from "../utils/format";
 import { errorMessage } from "../utils/errors";
 
 const EMPTY_FORM = {
-  name: "",
-  address: "",
-  phone: "",
-  email: "",
-  gstin: "",
-  contact_name: "",
-  contact_designation: "",
-  contact_phone: "",
-  contact_email: "",
-  credit_limit: "",
-  payment_due_days: "",
-  default_discount_percent: "",
-  notes: "",
+  name: "", address: "", phone: "", email: "", gstin: "",
+  contact_name: "", contact_designation: "", contact_phone: "", contact_email: "",
+  credit_limit: "", payment_due_days: "", default_discount_percent: "", notes: "",
 };
 
 function formFromCompany(c) {
   return {
-    name: c.name || "",
-    address: c.address || "",
-    phone: c.phone || "",
-    email: c.email || "",
-    gstin: c.gstin || "",
-    contact_name: c.contact_name || "",
-    contact_designation: c.contact_designation || "",
-    contact_phone: c.contact_phone || "",
-    contact_email: c.contact_email || "",
-    credit_limit: c.credit_limit ?? "",
-    payment_due_days: c.payment_due_days ?? "",
-    default_discount_percent: c.default_discount_percent ?? "",
-    notes: c.notes || "",
+    name: c.name || "", address: c.address || "", phone: c.phone || "", email: c.email || "",
+    gstin: c.gstin || "", contact_name: c.contact_name || "", contact_designation: c.contact_designation || "",
+    contact_phone: c.contact_phone || "", contact_email: c.contact_email || "",
+    credit_limit: c.credit_limit ?? "", payment_due_days: c.payment_due_days ?? "",
+    default_discount_percent: c.default_discount_percent ?? "", notes: c.notes || "",
   };
 }
 
 function moneyOrDash(n) {
-  return n === null || n === undefined ? "-" : money(n);
+  return n === null || n === undefined ? "—" : money(n);
+}
+
+function initialsOf(name) {
+  return (name || "C").split(/\s+/).map((p) => p[0]).slice(0, 2).join("").toUpperCase();
 }
 
 export default function Companies() {
   const [companies, setCompanies] = useState([]);
+  const [houses, setHouses] = useState([]);
   const [guests, setGuests] = useState([]);
   const [bookings, setBookings] = useState([]);
   const [bills, setBills] = useState([]);
@@ -55,38 +54,31 @@ export default function Companies() {
   const [activeTile, setActiveTile] = useState(null);
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState(EMPTY_FORM);
+  const [rateForm, setRateForm] = useState({ house_id: "", discount_percent: "" });
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
-  useEscapeKey(() => setShowAdd(false), showAdd);
-
   async function loadCompanies() {
-    const res = await client.get("/api/companies");
-    setCompanies(res.data);
+    try { setCompanies((await client.get("/api/companies")).data); } catch { /* toast */ }
   }
-
+  async function loadHouses() {
+    try { setHouses((await client.get("/api/houses")).data); } catch { /* toast */ }
+  }
   async function loadGuests() {
-    const res = await client.get("/api/guests");
-    setGuests(res.data);
+    try { setGuests((await client.get("/api/guests")).data); } catch { /* toast */ }
   }
-
   async function loadBookings() {
-    const res = await client.get("/api/bookings");
-    setBookings(res.data);
+    try { setBookings((await client.get("/api/bookings")).data); } catch { /* toast */ }
   }
-
   async function loadBills() {
-    const res = await client.get("/api/bills");
-    setBills(res.data);
+    try { setBills((await client.get("/api/bills")).data); } catch { /* toast */ }
   }
 
   useEffect(() => {
-    loadCompanies();
-    loadGuests();
-    loadBookings();
-    loadBills();
+    loadCompanies(); loadHouses(); loadGuests(); loadBookings(); loadBills();
   }, []);
 
-  // Open the first company by default so the detail panel is never empty.
   useEffect(() => {
     if (selectedId === null && companies.length > 0) setSelectedId(companies[0].id);
   }, [companies, selectedId]);
@@ -97,7 +89,6 @@ export default function Companies() {
     return guests.filter((g) => g.company_id === companyId);
   }
 
-  // Guest count, stays and money for one company, from the guests linked to it.
   function statsFor(companyId) {
     const ids = new Set(guestsOf(companyId).map((g) => g.id));
     const stays = bookings.filter((b) => ids.has(b.guest_id) && b.status !== "cancelled");
@@ -110,8 +101,7 @@ export default function Companies() {
   const selectedStats = selected ? statsFor(selected.id) : null;
   const selectedGuests = selected ? guestsOf(selected.id) : [];
   const selectedStays = selected
-    ? bookings
-      .filter((b) => selectedGuests.some((g) => g.id === b.guest_id) && b.status !== "cancelled")
+    ? bookings.filter((b) => selectedGuests.some((g) => g.id === b.guest_id) && b.status !== "cancelled")
       .sort((a, b) => (a.check_in_date < b.check_in_date ? 1 : -1))
     : [];
   const staysToShow = activeTile === "due"
@@ -119,18 +109,6 @@ export default function Companies() {
     : activeTile === "billed"
       ? selectedStays.filter((b) => billByBooking[b.id])
       : selectedStays;
-
-  function guestName(id) {
-    return guests.find((g) => g.id === id)?.full_name || "-";
-  }
-
-  function stayCount(guestId) {
-    return bookings.filter((b) => b.guest_id === guestId && b.status !== "cancelled").length;
-  }
-
-  function toggleTile(key) {
-    setActiveTile((prev) => (prev === key ? null : key));
-  }
 
   const q = search.trim().toLowerCase();
   const filteredCompanies = companies.filter((c) => !q || [c.name, c.gstin, c.contact_name, c.phone]
@@ -146,93 +124,85 @@ export default function Companies() {
     };
   }
 
-  function openAddCompany() {
-    setEditing(false);
-    setForm(EMPTY_FORM);
-    setError("");
-    setShowAdd(true);
-  }
-
-  function closeAddCompany() {
-    setShowAdd(false);
-    setError("");
-  }
-
-  function startEdit() {
-    setError("");
-    setForm(formFromCompany(selected));
-    setEditing(true);
-  }
-
-  async function saveNewCompany(e) {
+  async function saveCompany(e, isEdit) {
     e.preventDefault();
     setError("");
-    if (!form.name.trim()) {
-      setError("Enter the company name");
-      return;
-    }
+    if (!form.name.trim()) return setError("Enter the company name");
     try {
-      const res = await client.post("/api/companies", buildPayload());
-      setShowAdd(false);
-      await loadCompanies();
-      setSelectedId(res.data.id);
-    } catch (err) {
-      setError(errorMessage(err, "Could not add company"));
-    }
-  }
-
-  async function saveEditedCompany(e) {
-    e.preventDefault();
-    setError("");
-    if (!form.name.trim()) {
-      setError("Enter the company name");
-      return;
-    }
-    try {
-      await client.put(`/api/companies/${selected.id}`, buildPayload());
-      setEditing(false);
-      await loadCompanies();
+      if (isEdit) {
+        await client.put(`/api/companies/${selected.id}`, buildPayload());
+        setEditing(false);
+        await loadCompanies();
+      } else {
+        const res = await client.post("/api/companies", buildPayload());
+        setShowAdd(false);
+        await loadCompanies();
+        setSelectedId(res.data.id);
+      }
     } catch (err) {
       setError(errorMessage(err, "Could not save company"));
     }
   }
 
-  async function deleteCompany() {
+  async function performDelete() {
     if (!selected) return;
-    if (!window.confirm(`Delete ${selected.name}? This cannot be undone.`)) return;
+    setBusy(true);
     setError("");
     try {
       await client.delete(`/api/companies/${selected.id}`);
+      setConfirmDelete(false);
       setSelectedId(null);
       await loadCompanies();
     } catch (err) {
+      setConfirmDelete(false);
       setError(errorMessage(err, "Could not delete company"));
+    } finally {
+      setBusy(false);
     }
   }
 
-  // All companies (not just the filtered list), one row each.
+  async function saveRate(e) {
+    e.preventDefault();
+    if (!selected) return;
+    setError("");
+    if (!rateForm.house_id) return setError("Choose a property for the negotiated rate");
+    const pct = Number(rateForm.discount_percent);
+    if (Number.isNaN(pct) || pct < 0 || pct > 100) return setError("Discount % must be between 0 and 100");
+    try {
+      await client.post(`/api/companies/${selected.id}/rates`, {
+        house_id: Number(rateForm.house_id),
+        discount_percent: pct,
+      });
+      setRateForm({ house_id: "", discount_percent: "" });
+      await loadCompanies();
+    } catch (err) {
+      setError(errorMessage(err, "Could not save property rate"));
+    }
+  }
+
+  async function removeRate(rateId) {
+    if (!selected) return;
+    setError("");
+    try {
+      await client.delete(`/api/companies/${selected.id}/rates/${rateId}`);
+      await loadCompanies();
+    } catch (err) {
+      setError(errorMessage(err, "Could not remove rate"));
+    }
+  }
+
   async function exportCompaniesToExcel() {
     const XLSX = await import("xlsx");
     const rows = companies.map((c) => {
       const s = statsFor(c.id);
       return {
-        "Company": c.name,
-        "GSTIN": c.gstin || "",
-        "Phone": c.phone || "",
-        "Email": c.email || "",
-        "Address": c.address || "",
-        "Contact person": c.contact_name || "",
-        "Contact designation": c.contact_designation || "",
-        "Contact phone": c.contact_phone || "",
-        "Contact email": c.contact_email || "",
-        "Credit limit": c.credit_limit ?? "",
-        "Payment due (days)": c.payment_due_days ?? "",
+        Company: c.name, GSTIN: c.gstin || "", Phone: c.phone || "", Email: c.email || "",
+        Address: c.address || "", "Contact person": c.contact_name || "",
+        "Credit limit": c.credit_limit ?? "", "Payment due (days)": c.payment_due_days ?? "",
         "Default discount %": c.default_discount_percent || 0,
-        "Guests": s.guests,
-        "Stays": s.stays,
-        "Total billed": Number(s.billed.toFixed(2)),
-        "Balance due": Number(s.due.toFixed(2)),
-        "Notes": c.notes || "",
+        Guests: s.guests, Stays: s.stays,
+        "Total billed": Number(s.billed.toFixed(2)), "Balance due": Number(s.due.toFixed(2)),
+        Notes: c.notes || "",
       };
     });
     const sheet = XLSX.utils.json_to_sheet(rows);
@@ -241,29 +211,25 @@ export default function Companies() {
     XLSX.writeFile(book, `companies_${localDateISO()}.xlsx`);
   }
 
-  function companyFormFields(onSubmit, submitLabel, onCancel) {
-    const set = (key) => (e) => setForm({ ...form, [key]: e.target.value });
+  function renderFormFields(formId, onSubmit) {
+    const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
     return (
-      <form className="booking-form" onSubmit={onSubmit}>
+      <form id={formId} onSubmit={onSubmit} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
         {error && <div className="error-box">{error}</div>}
-        <div className="booking-grid2">
-          <input className="span-2" placeholder="Company name" value={form.name} onChange={set("name")} />
-          <input className="span-2" placeholder="Address" value={form.address} onChange={set("address")} />
-          <input placeholder="Phone" value={form.phone} onChange={set("phone")} />
-          <input placeholder="Email" value={form.email} onChange={set("email")} />
-          <input placeholder="GSTIN / Tax ID" value={form.gstin} onChange={set("gstin")} />
-          <input placeholder="Contact person name" value={form.contact_name} onChange={set("contact_name")} />
-          <input placeholder="Contact designation" value={form.contact_designation} onChange={set("contact_designation")} />
-          <input placeholder="Contact phone" value={form.contact_phone} onChange={set("contact_phone")} />
-          <input placeholder="Contact email" value={form.contact_email} onChange={set("contact_email")} />
-          <input type="number" placeholder="Credit limit" value={form.credit_limit} onChange={set("credit_limit")} />
-          <input type="number" placeholder="Payment due (days)" value={form.payment_due_days} onChange={set("payment_due_days")} />
-          <input type="number" placeholder="Default discount %" value={form.default_discount_percent} onChange={set("default_discount_percent")} />
-          <input className="span-2" placeholder="Notes" value={form.notes} onChange={set("notes")} />
-        </div>
-        <div className="modal-actions">
-          <button type="button" className="secondary-btn" onClick={onCancel}>Cancel</button>
-          <button type="submit">{submitLabel}</button>
+        <div className="ui-form-grid">
+          <div className="ui-field span-2"><label>Company Name *</label><input value={form.name} placeholder="Acme Corp" onChange={set("name")} /></div>
+          <div className="ui-field"><label>Phone</label><input value={form.phone} placeholder="Office phone" onChange={set("phone")} /></div>
+          <div className="ui-field"><label>Email</label><input value={form.email} placeholder="Billing email" onChange={set("email")} /></div>
+          <div className="ui-field"><label>GSTIN / Tax ID</label><input value={form.gstin} placeholder="GSTIN" onChange={set("gstin")} /></div>
+          <div className="ui-field"><label>Default Discount (%)</label><input type="number" min="0" max="100" step="0.1" value={form.default_discount_percent} onChange={set("default_discount_percent")} /></div>
+          <div className="ui-field"><label>Contact Person</label><input value={form.contact_name} placeholder="Full name" onChange={set("contact_name")} /></div>
+          <div className="ui-field"><label>Designation</label><input value={form.contact_designation} placeholder="HR / Admin" onChange={set("contact_designation")} /></div>
+          <div className="ui-field"><label>Contact Phone</label><input value={form.contact_phone} placeholder="Mobile" onChange={set("contact_phone")} /></div>
+          <div className="ui-field"><label>Contact Email</label><input value={form.contact_email} placeholder="Email" onChange={set("contact_email")} /></div>
+          <div className="ui-field"><label>Credit Limit (₹)</label><input type="number" min="0" value={form.credit_limit} onChange={set("credit_limit")} /></div>
+          <div className="ui-field"><label>Payment Due (Days)</label><input type="number" min="0" value={form.payment_due_days} onChange={set("payment_due_days")} /></div>
+          <div className="ui-field span-2"><label>Address</label><textarea rows={2} value={form.address} onChange={set("address")} /></div>
+          <div className="ui-field span-2"><label>Notes</label><textarea rows={2} value={form.notes} onChange={set("notes")} /></div>
         </div>
       </form>
     );
@@ -271,169 +237,249 @@ export default function Companies() {
 
   return (
     <div>
-      <PageTitle title="Companies">
-        <button type="button" className="secondary-btn" onClick={exportCompaniesToExcel} disabled={companies.length === 0}>
-          Export Excel
+      <PageTitle title="Corporate Accounts">
+        <button type="button" className="ui-btn-ghost" onClick={exportCompaniesToExcel} disabled={companies.length === 0}>
+          <Download size={15} /> Export Excel
         </button>
-        <button type="button" onClick={openAddCompany}>+ Add company</button>
+        <button type="button" onClick={() => { setEditing(false); setForm(EMPTY_FORM); setError(""); setShowAdd(true); }}>
+          <Plus size={15} /> Add Company
+        </button>
       </PageTitle>
 
-      {showAdd && (
-        <div className="modal-overlay" onClick={closeAddCompany}>
-          <div className="modal-box form-modal" onClick={(e) => e.stopPropagation()}>
-            <h3 style={{ marginTop: 0 }}>Add company</h3>
-            {companyFormFields(saveNewCompany, "Add company", closeAddCompany)}
+      <div className="guest-layout" style={{ gap: 14 }}>
+        <section className="ui-card guest-list-card" style={{ marginBottom: 0 }}>
+          <div className="ui-toolbar">
+            <div className="ui-search-wrap" style={{ maxWidth: "none" }}>
+              <span className="ui-search-icon"><Search size={15} /></span>
+              <input placeholder="Search company, GSTIN, contact…" value={search} onChange={(e) => setSearch(e.target.value)} />
+            </div>
           </div>
-        </div>
-      )}
-
-      <div className="guest-layout">
-        <section className="card guest-list-card">
-          <div className="guest-list-head">
-            <input className="house-search" placeholder="Search name, GSTIN, contact, phone..."
-              value={search} onChange={(e) => setSearch(e.target.value)} />
-          </div>
-          <div className="guest-list">
+          <div className="ui-card-body" style={{ padding: 8 }}>
             {filteredCompanies.map((c) => (
-              <button key={c.id} type="button"
+              <button
+                key={c.id}
+                type="button"
                 className={`guest-row${c.id === selectedId ? " active" : ""}`}
-                onClick={() => { setSelectedId(c.id); setEditing(false); setError(""); setActiveTile(null); }}>
-                <span className="guest-row-name">{c.name}</span>
-                <span className="muted">{c.gstin || c.phone || c.contact_name || "No details yet"}</span>
+                style={{
+                  width: "100%", display: "flex", alignItems: "center", gap: 10, textAlign: "left",
+                  padding: "10px", borderRadius: 10, border: "none",
+                  background: c.id === selectedId ? "var(--brand-soft)" : "transparent",
+                  color: "var(--text-primary)", boxShadow: "none", marginBottom: 2,
+                }}
+                onClick={() => { setSelectedId(c.id); setEditing(false); setError(""); setActiveTile(null); }}
+              >
+                <span className="ui-avatar">{initialsOf(c.name)}</span>
+                <span style={{ display: "flex", flexDirection: "column", minWidth: 0, flex: 1 }}>
+                  <span style={{ fontWeight: 600, fontSize: 13.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{c.name}</span>
+                  <span className="muted" style={{ fontSize: 12, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    {c.default_discount_percent ? `${c.default_discount_percent}% off · ` : ""}{c.gstin || c.contact_name || c.phone || "No details"}
+                  </span>
+                </span>
               </button>
             ))}
             {filteredCompanies.length === 0 && (
-              <p className="muted">
-                {companies.length === 0 ? "No companies added yet." : "No companies match your search."}
-              </p>
+              <EmptyState icon={Briefcase} title="No companies found" description="Add corporate accounts to track negotiated rates and billing." />
             )}
           </div>
         </section>
 
-        <section className="card guest-detail-card">
-          {!selected && <p className="muted">Select a company to see its details.</p>}
-
-          {selected && !editing && (
+        <section className="ui-card guest-detail-card" style={{ marginBottom: 0 }}>
+          {!selected ? (
+            <EmptyState icon={Briefcase} title="Select a company" description="Choose a company on the left to manage rates, guests, and dues." />
+          ) : editing ? (
             <>
-              <div className="guest-detail-head">
-                <h3 style={{ margin: 0 }}>{selected.name}</h3>
-                <div style={{ display: "flex", alignItems: "center", gap: 14 }}>
-                  <button type="button" className="danger-outline-btn" onClick={deleteCompany}>Delete</button>
-                  <button type="button" className="secondary-btn" style={{ marginTop: 0 }} onClick={startEdit}>Edit</button>
+              <div className="ui-card-head">
+                <h3 className="ui-card-title">Edit {selected.name}</h3>
+                <div className="ui-row-actions">
+                  <button type="button" className="ui-btn-sm ui-btn-ghost" onClick={() => { setEditing(false); setError(""); }}>Cancel</button>
+                  <button type="submit" form="edit-company-form" className="ui-btn-sm">Save Changes</button>
+                </div>
+              </div>
+              <div className="ui-card-body" style={{ padding: 20 }}>
+                {renderFormFields("edit-company-form", (e) => saveCompany(e, true))}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="ui-card-head">
+                <div className="ui-name-cell">
+                  <span className="ui-avatar" style={{ width: 38, height: 38, fontSize: 14 }}>{initialsOf(selected.name)}</span>
+                  <div>
+                    <h3 className="ui-card-title">{selected.name}</h3>
+                    <div className="muted" style={{ fontSize: 12 }}>
+                      {selected.gstin ? `GSTIN: ${selected.gstin}` : "Corporate Account"} · {selected.default_discount_percent || 0}% default discount
+                    </div>
+                  </div>
+                </div>
+                <div className="ui-row-actions">
+                  <button type="button" className="ui-btn-sm danger-outline-btn" onClick={() => setConfirmDelete(true)}>
+                    <Trash2 size={14} /> Delete
+                  </button>
+                  <button type="button" className="ui-btn-sm" onClick={() => { setError(""); setForm(formFromCompany(selected)); setEditing(true); }}>
+                    <Pencil size={14} /> Edit
+                  </button>
                 </div>
               </div>
 
-              <div className="guest-detail-body">
+              <div className="ui-card-body" style={{ padding: 20, display: "flex", flexDirection: "column", gap: 16 }}>
                 {error && <div className="error-box">{error}</div>}
 
-                <div className="stat-grid">
-                  <div role="button" tabIndex={0} className={`stat-tile clickable${activeTile === "guests" ? " active" : ""}`}
-                    onClick={() => toggleTile("guests")}>
-                    <div className="stat-value">{selectedStats.guests}</div>
-                    <div className="stat-label">Guests</div>
-                  </div>
-                  <div role="button" tabIndex={0} className={`stat-tile clickable${activeTile === "stays" ? " active" : ""}`}
-                    onClick={() => toggleTile("stays")}>
-                    <div className="stat-value">{selectedStats.stays}</div>
-                    <div className="stat-label">Stays</div>
-                  </div>
-                  <div role="button" tabIndex={0} className={`stat-tile clickable${activeTile === "billed" ? " active" : ""}`}
-                    onClick={() => toggleTile("billed")}>
-                    <div className="stat-value">{money(selectedStats.billed)}</div>
-                    <div className="stat-label">Total billed</div>
-                  </div>
-                  <div role="button" tabIndex={0}
-                    className={`stat-tile clickable${selectedStats.due > 0 ? " alert" : ""}${activeTile === "due" ? " active" : ""}`}
-                    onClick={() => toggleTile("due")}>
-                    <div className="stat-value">{money(selectedStats.due)}</div>
-                    <div className="stat-label">Balance due</div>
-                  </div>
+                <div className="ui-kpi-strip" style={{ gridTemplateColumns: "repeat(4, minmax(0, 1fr))" }}>
+                  {[
+                    ["guests", "Guests", selectedStats.guests, false],
+                    ["stays", "Stays", selectedStats.stays, false],
+                    ["billed", "Total Billed", money(selectedStats.billed), false],
+                    ["due", "Balance Due", money(selectedStats.due), selectedStats.due > 0],
+                  ].map(([key, label, val, isAlert]) => (
+                    <div
+                      key={key}
+                      role="button"
+                      tabIndex={0}
+                      className={`stat-tile clickable${isAlert ? " alert" : ""}${activeTile === key ? " active" : ""}`}
+                      onClick={() => setActiveTile((p) => (p === key ? null : key))}
+                      onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") setActiveTile((p) => (p === key ? null : key)); }}
+                    >
+                      <div className="stat-label">{label}</div>
+                      <div className="stat-value" style={{ fontSize: 19 }}>{val}</div>
+                    </div>
+                  ))}
                 </div>
 
-                {activeTile === "guests" && (
-                  <div className="stat-panel">
-                    <h4>Guests of this company</h4>
-                    <div className="scroll-card-body">
-                    <table className="simple-table">
-                      <thead><tr><th>Name</th><th>Phone</th><th>Email</th><th>Stays</th></tr></thead>
+                {activeTile === "guests" ? (
+                  <div className="ui-card">
+                    <div className="ui-card-head"><h4 style={{ margin: 0, fontSize: 13.5 }}>Linked Guests</h4><button type="button" className="ui-btn-sm ui-btn-ghost" onClick={() => setActiveTile(null)}>Back</button></div>
+                    <table className="ui-table">
+                      <thead><tr><th>Name</th><th>Phone</th><th>Email</th><th className="num">Stays</th></tr></thead>
                       <tbody>
                         {selectedGuests.map((g) => (
                           <tr key={g.id}>
-                            <td>{g.full_name}</td>
-                            <td>{g.phone || "-"}</td>
-                            <td>{g.email || "-"}</td>
-                            <td>{stayCount(g.id)}</td>
+                            <td style={{ fontWeight: 600 }}>{g.full_name}</td>
+                            <td>{g.phone || "—"}</td>
+                            <td>{g.email || "—"}</td>
+                            <td className="num">{bookings.filter((b) => b.guest_id === g.id && b.status !== "cancelled").length}</td>
                           </tr>
                         ))}
-                        {selectedGuests.length === 0 && (
-                          <tr><td colSpan={4} className="muted">No guests linked to this company yet. Set it on the guest's record.</td></tr>
-                        )}
+                        {selectedGuests.length === 0 && <tr><td colSpan={4} className="muted" style={{ textAlign: "center", padding: 18 }}>No linked guests yet.</td></tr>}
                       </tbody>
                     </table>
-                    </div>
                   </div>
-                )}
-
-                {(activeTile === "stays" || activeTile === "billed" || activeTile === "due") && (
-                  <div className="stat-panel">
-                    <h4>{activeTile === "due" ? "Stays with balance due" : activeTile === "billed" ? "Billed stays" : "Stays"}</h4>
-                    <div className="scroll-card-body">
-                    <table className="simple-table">
-                      <thead><tr><th>Guest</th><th>Code</th><th>Dates</th><th>Total</th><th>Balance</th><th>Status</th></tr></thead>
+                ) : activeTile ? (
+                  <div className="ui-card">
+                    <div className="ui-card-head"><h4 style={{ margin: 0, fontSize: 13.5 }}>{activeTile === "due" ? "Unsettled Stays" : "Corporate Stays"}</h4><button type="button" className="ui-btn-sm ui-btn-ghost" onClick={() => setActiveTile(null)}>Back</button></div>
+                    <table className="ui-table">
+                      <thead><tr><th>Guest</th><th>Code</th><th>Dates</th><th className="num">Total</th><th className="num">Balance</th><th>Status</th></tr></thead>
                       <tbody>
                         {staysToShow.map((b) => (
                           <tr key={b.id}>
-                            <td>{guestName(b.guest_id)}</td>
-                            <td>{b.booking_code}</td>
-                            <td>{b.check_in_date} to {b.check_out_date}</td>
-                            <td>{billByBooking[b.id] ? money(billByBooking[b.id].total_amount) : "-"}</td>
-                            <td>{billByBooking[b.id] ? money(billByBooking[b.id].balance_due) : "-"}</td>
+                            <td>{guests.find((g) => g.id === b.guest_id)?.full_name || "—"}</td>
+                            <td style={{ fontWeight: 700 }}>{b.booking_code}</td>
+                            <td className="muted" style={{ fontSize: 12.5 }}>{b.check_in_date} → {b.check_out_date}</td>
+                            <td className="num">{billByBooking[b.id] ? money(billByBooking[b.id].total_amount) : "—"}</td>
+                            <td className="num">{billByBooking[b.id] ? money(billByBooking[b.id].balance_due) : "—"}</td>
                             <td><StatusBadge status={b.status} /></td>
                           </tr>
                         ))}
-                        {staysToShow.length === 0 && (
-                          <tr><td colSpan={6} className="muted">No stays to show.</td></tr>
-                        )}
+                        {staysToShow.length === 0 && <tr><td colSpan={6} className="muted" style={{ textAlign: "center", padding: 18 }}>No stays to show.</td></tr>}
                       </tbody>
                     </table>
+                  </div>
+                ) : (
+                  <>
+                    <div className="ui-info-grid">
+                      <div><div className="ui-info-label">Phone</div><div className="ui-info-val">{selected.phone || "—"}</div></div>
+                      <div><div className="ui-info-label">Email</div><div className="ui-info-val">{selected.email || "—"}</div></div>
+                      <div><div className="ui-info-label">Contact Person</div><div className="ui-info-val">{selected.contact_name ? `${selected.contact_name}${selected.contact_designation ? ` (${selected.contact_designation})` : ""}` : "—"}</div></div>
+                      <div><div className="ui-info-label">Contact Phone / Email</div><div className="ui-info-val">{[selected.contact_phone, selected.contact_email].filter(Boolean).join(" · ") || "—"}</div></div>
+                      <div><div className="ui-info-label">Credit Limit</div><div className="ui-info-val">{moneyOrDash(selected.credit_limit)}</div></div>
+                      <div><div className="ui-info-label">Payment Terms</div><div className="ui-info-val">{selected.payment_due_days != null ? `Net ${selected.payment_due_days} days` : "—"}</div></div>
+                      <div style={{ gridColumn: "span 2" }}><div className="ui-info-label">Address</div><div className="ui-info-val">{selected.address || "—"}</div></div>
+                      <div style={{ gridColumn: "span 2" }}><div className="ui-info-label">Notes</div><div className="ui-info-val">{selected.notes || "—"}</div></div>
                     </div>
-                  </div>
-                )}
 
-                {!activeTile && (
-                <div className="guest-facts">
-                  <div><span className="muted">Phone</span><div>{selected.phone || "-"}</div></div>
-                  <div><span className="muted">Email</span><div>{selected.email || "-"}</div></div>
-                  <div><span className="muted">GSTIN / Tax ID</span><div>{selected.gstin || "-"}</div></div>
-                  <div>
-                    <span className="muted">Contact person</span>
-                    <div>{selected.contact_name ? `${selected.contact_name}${selected.contact_designation ? ` (${selected.contact_designation})` : ""}` : "-"}</div>
-                  </div>
-                  <div><span className="muted">Contact phone</span><div>{selected.contact_phone || "-"}</div></div>
-                  <div><span className="muted">Contact email</span><div>{selected.contact_email || "-"}</div></div>
-                  <div><span className="muted">Credit limit</span><div>{moneyOrDash(selected.credit_limit)}</div></div>
-                  <div><span className="muted">Payment due</span><div>{selected.payment_due_days != null ? `${selected.payment_due_days} days` : "-"}</div></div>
-                  <div><span className="muted">Default discount</span><div>{selected.default_discount_percent || 0}%</div></div>
-                  <div><span className="muted">Address</span><div>{selected.address || "-"}</div></div>
-                  <div className="guest-notes"><span className="muted">Notes</span><div>{selected.notes || "-"}</div></div>
-                </div>
+                    {/* Negotiated Property Rate Cards (newly wired to backend /rates endpoints!) */}
+                    <div className="ui-card">
+                      <div className="ui-card-head">
+                        <h4 className="ui-card-title" style={{ fontSize: 13.5 }}>
+                          <Percent size={15} /> Negotiated Property Rates
+                        </h4>
+                        <span className="muted" style={{ fontSize: 12 }}>Overrides default {selected.default_discount_percent || 0}%</span>
+                      </div>
+                      <form className="ui-toolbar" onSubmit={saveRate} style={{ background: "var(--bg-subtle)" }}>
+                        <div className="ui-toolbar-left">
+                          <div style={{ width: 220 }}>
+                            <CustomDropdown
+                              value={rateForm.house_id || null}
+                              allowCustom={false}
+                              placeholder="Choose property"
+                              options={houses.map((h) => ({ value: String(h.id), label: h.name }))}
+                              onChange={(v) => setRateForm({ ...rateForm, house_id: v || "" })}
+                            />
+                          </div>
+                          <input
+                            type="number"
+                            min="0"
+                            max="100"
+                            step="0.1"
+                            placeholder="Discount %"
+                            style={{ width: 120 }}
+                            value={rateForm.discount_percent}
+                            onChange={(e) => setRateForm({ ...rateForm, discount_percent: e.target.value })}
+                          />
+                        </div>
+                        <button type="submit" className="ui-btn-sm">Save Rate</button>
+                      </form>
+                      <table className="ui-table">
+                        <thead><tr><th>Property</th><th className="num">Discount %</th><th className="actions">Action</th></tr></thead>
+                        <tbody>
+                          {(selected.rates || []).map((r) => (
+                            <tr key={r.id}>
+                              <td style={{ fontWeight: 600 }}>{r.house_name}</td>
+                              <td className="num" style={{ fontWeight: 700, color: "var(--brand)" }}>{r.discount_percent}%</td>
+                              <td className="actions">
+                                <button type="button" className="ui-btn-sm ui-btn-ghost" style={{ color: "var(--danger-solid)" }} onClick={() => removeRate(r.id)}>
+                                  Remove
+                                </button>
+                              </td>
+                            </tr>
+                          ))}
+                          {(!selected.rates || selected.rates.length === 0) && (
+                            <tr><td colSpan={3} className="muted" style={{ textAlign: "center", padding: 16 }}>No property-specific rates set yet. Default discount applies.</td></tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
                 )}
-              </div>
-            </>
-          )}
-
-          {selected && editing && (
-            <>
-              <div className="guest-detail-head">
-                <h3 style={{ margin: 0 }}>Edit {selected.name}</h3>
-              </div>
-              <div className="guest-detail-body guest-edit-body">
-                {companyFormFields(saveEditedCompany, "Save changes", () => { setEditing(false); setError(""); })}
               </div>
             </>
           )}
         </section>
       </div>
+
+      <Modal
+        open={showAdd}
+        onClose={() => setShowAdd(false)}
+        title="Add Corporate Account"
+        footer={
+          <>
+            <button type="button" className="ui-btn-ghost" onClick={() => setShowAdd(false)}>Cancel</button>
+            <button type="submit" form="add-company-form">Add Company</button>
+          </>
+        }
+      >
+        {renderFormFields("add-company-form", (e) => saveCompany(e, false))}
+      </Modal>
+
+      <ConfirmDialog
+        open={confirmDelete}
+        title="Delete Company"
+        message={`Delete "${selected?.name}"? Companies with linked guests cannot be deleted.`}
+        confirmLabel="Delete"
+        danger
+        busy={busy}
+        onConfirm={performDelete}
+        onCancel={() => setConfirmDelete(false)}
+      />
     </div>
   );
 }

@@ -2,7 +2,9 @@ import { Fragment, useEffect, useState } from "react";
 import client from "../api/client";
 import PageTitle from "../components/PageTitle";
 import CustomDropdown from "../components/CustomDropdown";
+import StatusBadge from "../components/StatusBadge";
 import useEscapeKey from "../hooks/useEscapeKey";
+import { money } from "../utils/format";
 import { errorMessage } from "../utils/errors";
 
 const NEW_PRODUCT = "__new__";
@@ -373,9 +375,9 @@ export default function Inventory() {
               {visibleTransactions.map((t) => (
                 <tr key={t.id}>
                   <td>{t.item_name || <span className="muted">General expense</span>}</td>
-                  <td><span className="role-chip">{t.txn_type}</span></td>
-                  <td className="num">{t.qty ?? "-"}</td>
-                  <td className="num">{t.cost ?? "-"}</td>
+                  <td><StatusBadge status={t.txn_type} /></td>
+                  <td className="num">{t.qty ?? "—"}</td>
+                  <td className="num" style={{ fontWeight: 600 }}>{t.cost != null ? money(t.cost) : "—"}</td>
                   <td>{t.space_name ? `${t.house_name} · ${t.space_name}` : "Common store"}</td>
                   <td>{t.note || "-"}</td>
                   <td>{new Date(t.created_at).toLocaleDateString()}</td>

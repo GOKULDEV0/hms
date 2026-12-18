@@ -15,6 +15,7 @@ import {
   Package,
   Plus,
   Receipt,
+  ShieldCheck,
   Sparkles,
   Sun,
   Users,
@@ -62,6 +63,7 @@ const NAV_GROUPS = [
     items: [
       { to: "/houses", label: "Houses & Rooms", icon: Building2 },
       { to: "/staff", label: "Staff & Payroll", icon: BedDouble, roles: ["admin", "manager"] },
+      { to: "/users", label: "Users & Access", icon: ShieldCheck, roles: ["admin"] },
     ],
   },
 ];

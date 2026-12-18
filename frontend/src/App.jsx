@@ -14,6 +14,7 @@ import Maintenance from "./pages/Maintenance";
 import Restaurant from "./pages/Restaurant";
 import Reports from "./pages/Reports";
 import Dashboard from "./pages/Dashboard";
+import Users from "./pages/Users";
 
 function PrivateRoute({ children }) {
   const { user, loading } = useAuth();
@@ -60,6 +61,7 @@ export default function App() {
             <Route path="maintenance" element={<Maintenance />} />
             <Route path="restaurant" element={<Restaurant />} />
             <Route path="reports" element={<Reports />} />
+            <Route path="users" element={<Users />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />

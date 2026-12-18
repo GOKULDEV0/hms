@@ -1,15 +1,26 @@
 import { useEffect, useState } from "react";
+import {
+  CheckCircle2,
+  Minus,
+  Pencil,
+  Plus,
+  Search,
+  ShoppingBag,
+  UtensilsCrossed,
+} from "lucide-react";
 import client from "../api/client";
 import StatusBadge from "../components/StatusBadge";
 import CustomDropdown from "../components/CustomDropdown";
 import PageTitle from "../components/PageTitle";
-import useEscapeKey from "../hooks/useEscapeKey";
+import Modal from "../components/Modal";
+import ConfirmDialog from "../components/ConfirmDialog";
+import EmptyState from "../components/EmptyState";
 import { money } from "../utils/format";
 import { errorMessage } from "../utils/errors";
 
 const TABS = [
   { key: "orders", label: "Orders" },
-  { key: "menu", label: "Menu" },
+  { key: "menu", label: "Menu & Pricing" },
 ];
 
 const ORDER_STATUS_OPTIONS = [
@@ -20,95 +31,38 @@ const ORDER_STATUS_OPTIONS = [
   { value: "cancelled", label: "Cancelled" },
 ];
 
-function emptyMenuForm() {
-  return { name: "", price: "", category: "" };
-}
-
 function orderFor(o) {
-  if (o.booking_id) return `Room ${o.room_label || "-"}`;
-  return o.table_no ? `Table ${o.table_no}` : "-";
-}
-
-function MenuModal({ mode, form, setForm, error, saving, onClose, onSubmit, categoryOptions }) {
-  useEscapeKey(onClose, true);
-  return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-box form-modal" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-header">
-          <h3>{mode === "edit" ? "Edit menu item" : "Add menu item"}</h3>
-          <div className="modal-header-actions">
-            <button type="button" className="secondary-btn" onClick={onClose}>Close</button>
-          </div>
-        </div>
-        {error && <div className="error-box">{error}</div>}
-        <form className="modal-form" onSubmit={onSubmit}>
-          <label>Item name *
-            <input placeholder="e.g. Masala Dosa" value={form.name}
-              onChange={(e) => setForm({ ...form, name: e.target.value })} />
-          </label>
-          <label>Price (₹) *
-            <input type="number" min="0" step="0.01" placeholder="e.g. 60" value={form.price}
-              onChange={(e) => setForm({ ...form, price: e.target.value })} />
-          </label>
-          <label className="modal-form-full">Category
-            <CustomDropdown placeholder="Choose or type a category" value={form.category || null}
-              options={categoryOptions} onChange={(v) => setForm({ ...form, category: v || "" })} />
-          </label>
-          <div className="modal-form-full modal-actions">
-            <button type="button" className="secondary-btn" onClick={onClose}>Cancel</button>
-            <button type="submit" disabled={saving}>{mode === "edit" ? "Save changes" : "Add item"}</button>
-          </div>
-        </form>
-      </div>
-    </div>
-  );
+  if (o.booking_id) return `Room ${o.room_label || "—"}`;
+  return o.table_no ? `Table ${o.table_no}` : "—";
 }
 
 function MenuTab({ menu, reloadMenu }) {
-  const [modal, setModal] = useState(null); // "add" | "edit" | null
-  const [editingId, setEditingId] = useState(null);
-  const [form, setForm] = useState(emptyMenuForm());
+  const [modal, setModal] = useState(null); // { editingId, form }
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("");
 
   const categories = [...new Set(menu.map((m) => m.category || "Other"))];
-  const categoryFilterOptions = [{ value: "", label: "All categories" }, ...categories.map((c) => ({ value: c, label: c }))];
+  const categoryOptions = [{ value: "", label: "All categories" }, ...categories.map((c) => ({ value: c, label: c }))];
 
-  function openAdd() {
-    setError("");
-    setEditingId(null);
-    setForm(emptyMenuForm());
-    setModal("add");
-  }
-
-  function openEdit(m) {
-    setError("");
-    setEditingId(m.id);
-    setForm({ name: m.name, price: String(m.price), category: m.category || "" });
-    setModal("edit");
-  }
+  const q = search.trim().toLowerCase();
+  const filtered = menu.filter((m) => {
+    const cat = m.category || "Other";
+    if (categoryFilter && cat !== categoryFilter) return false;
+    return !q || [m.name, cat].some((v) => (v || "").toLowerCase().includes(q));
+  });
 
   async function saveItem(e) {
     e.preventDefault();
+    if (!modal) return;
     setError("");
-    if (!form.name.trim() || form.price === "") {
-      setError("Enter the item name and price");
-      return;
-    }
-    const body = {
-      name: form.name.trim(),
-      price: Number(form.price),
-      category: form.category.trim() || null,
-    };
+    if (!modal.form.name.trim() || modal.form.price === "") return setError("Enter item name and price");
+    const body = { name: modal.form.name.trim(), price: Number(modal.form.price), category: modal.form.category.trim() || null };
     setSaving(true);
     try {
-      if (editingId) {
-        await client.put(`/api/restaurant/menu/${editingId}`, body);
-      } else {
-        await client.post("/api/restaurant/menu", body);
-      }
+      if (modal.editingId) await client.put(`/api/restaurant/menu/${modal.editingId}`, body);
+      else await client.post("/api/restaurant/menu", body);
       setModal(null);
       reloadMenu();
     } catch (err) {
@@ -118,114 +72,130 @@ function MenuTab({ menu, reloadMenu }) {
     }
   }
 
-  const query = search.trim().toLowerCase();
-  const filtered = menu.filter((m) => {
-    const cat = m.category || "Other";
-    if (categoryFilter && cat !== categoryFilter) return false;
-    if (!query) return true;
-    return [m.name, cat].some((v) => (v || "").toLowerCase().includes(query));
-  });
-
   return (
-    <section className="card">
-      <div className="inv-card-head">
-        <h3>Menu & pricing <span className="muted">({filtered.length === menu.length ? menu.length : `${filtered.length} of ${menu.length}`})</span></h3>
-        <button type="button" onClick={openAdd}>+ Add item</button>
+    <section className="ui-card ui-card-fill">
+      <div className="ui-toolbar">
+        <div className="ui-toolbar-left">
+          <div className="ui-search-wrap">
+            <span className="ui-search-icon"><Search size={15} /></span>
+            <input placeholder="Search dish or category…" value={search} onChange={(e) => setSearch(e.target.value)} />
+          </div>
+          <div style={{ width: 180 }}>
+            <CustomDropdown allowCustom={false} placeholder="All categories" value={categoryFilter} options={categoryOptions} onChange={(v) => setCategoryFilter(v || "")} />
+          </div>
+        </div>
+        <div className="ui-toolbar-right">
+          <button type="button" className="ui-btn-sm" onClick={() => { setError(""); setModal({ editingId: null, form: { name: "", price: "", category: "" } }); }}>
+            <Plus size={14} /> Add Item
+          </button>
+        </div>
       </div>
 
-      <div className="staff-toolbar">
-        <input className="staff-search" placeholder="Search item or category..."
-          value={search} onChange={(e) => setSearch(e.target.value)} />
-        <CustomDropdown allowCustom={false} placeholder="All categories"
-          value={categoryFilter || null} options={categoryFilterOptions}
-          onChange={(v) => setCategoryFilter(v || "")} />
+      <div className="ui-card-body">
+        {filtered.length === 0 ? (
+          <EmptyState icon={UtensilsCrossed} title="No menu items" description="Add dishes and drinks to take room-service orders." />
+        ) : (
+          <table className="ui-table">
+            <thead><tr><th>Item</th><th>Category</th><th className="num">Price</th><th className="actions">Action</th></tr></thead>
+            <tbody>
+              {filtered.map((m) => (
+                <tr key={m.id}>
+                  <td style={{ fontWeight: 600 }}>{m.name}</td>
+                  <td><span className="status-badge status-none">{m.category || "Other"}</span></td>
+                  <td className="num" style={{ fontWeight: 700 }}>{money(m.price)}</td>
+                  <td className="actions">
+                    <button
+                      type="button"
+                      className="ui-btn-sm ui-btn-ghost"
+                      onClick={() => { setError(""); setModal({ editingId: m.id, form: { name: m.name, price: String(m.price), category: m.category || "" } }); }}
+                    >
+                      <Pencil size={13} /> Edit
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
       </div>
 
-      <div className="scroll-card-body">
-        <table className="staff-table">
-          <thead>
-            <tr><th>Category</th><th>Item</th><th className="num">Price</th><th></th></tr>
-          </thead>
-          <tbody>
-            {filtered.map((m) => (
-              <tr key={m.id}>
-                <td>{m.category || "Other"}</td>
-                <td>{m.name}</td>
-                <td className="num">{money(m.price)}</td>
-                <td className="staff-actions">
-                  <button type="button" className="secondary-btn row-btn" onClick={() => openEdit(m)}>Edit</button>
-                </td>
-              </tr>
-            ))}
-            {filtered.length === 0 && (
-              <tr><td colSpan={4} className="muted">
-                {menu.length === 0 ? "No menu items yet. Click “+ Add item” to add one." : "No items match your search or filter."}
-              </td></tr>
-            )}
-          </tbody>
-        </table>
-      </div>
-
-      {modal && (
-        <MenuModal mode={modal} form={form} setForm={setForm} error={error} saving={saving}
-          onClose={() => setModal(null)} onSubmit={saveItem}
-          categoryOptions={categories.map((c) => ({ value: c, label: c }))} />
-      )}
+      <Modal
+        open={Boolean(modal)}
+        onClose={() => setModal(null)}
+        title={modal?.editingId ? "Edit Menu Item" : "Add Menu Item"}
+        footer={
+          <>
+            <button type="button" className="ui-btn-ghost" onClick={() => setModal(null)}>Cancel</button>
+            <button type="submit" form="menu-item-form" disabled={saving}>{modal?.editingId ? "Save Changes" : "Add Item"}</button>
+          </>
+        }
+      >
+        {modal && (
+          <form id="menu-item-form" onSubmit={saveItem} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+            {error && <div className="error-box">{error}</div>}
+            <div className="ui-form-grid">
+              <div className="ui-field">
+                <label>Item Name *</label>
+                <input placeholder="e.g. Masala Dosa" value={modal.form.name} onChange={(e) => setModal({ ...modal, form: { ...modal.form, name: e.target.value } })} />
+              </div>
+              <div className="ui-field">
+                <label>Price (₹) *</label>
+                <input type="number" min="0" step="0.01" placeholder="120" value={modal.form.price} onChange={(e) => setModal({ ...modal, form: { ...modal.form, price: e.target.value } })} />
+              </div>
+              <div className="ui-field span-2">
+                <label>Category</label>
+                <CustomDropdown placeholder="Choose or add category" value={modal.form.category || null} options={categories.map((c) => ({ value: c, label: c }))} onChange={(v) => setModal({ ...modal, form: { ...modal.form, category: v || "" } })} />
+              </div>
+            </div>
+          </form>
+        )}
+      </Modal>
     </section>
   );
 }
 
 function NewOrderModal({ menu, bookings, employees, onClose, onPlaced }) {
-  useEscapeKey(onClose, true);
   const [bookingId, setBookingId] = useState("");
   const [takenBy, setTakenBy] = useState("");
-  const [cart, setCart] = useState({}); // menu_item_id -> qty
+  const [cart, setCart] = useState({});
   const [search, setSearch] = useState("");
-  const [categoryFilter, setCategoryFilter] = useState("");
+  const [cat, setCat] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
 
   const categories = [...new Set(menu.map((m) => m.category || "Other"))];
-  const categoryFilterOptions = [{ value: "", label: "All categories" }, ...categories.map((c) => ({ value: c, label: c }))];
   const roomOptions = bookings.map((b) => ({
     value: String(b.id),
-    label: `Room ${(b.room_names || []).join(", ") || "-"} · ${b.guest_name || "Guest"} · ${b.booking_code}`,
+    label: `Room ${(b.room_names || []).join(", ") || "—"} · ${b.guest_name || "Guest"}`,
   }));
-  const employeeOptions = employees.map((emp) => ({ value: String(emp.id), label: emp.full_name }));
+  const empOptions = employees.map((e) => ({ value: String(e.id), label: e.full_name }));
 
-  function setCartQty(itemId, qty) {
+  function adjustQty(id, delta) {
     setCart((c) => {
+      const nextQty = (c[id] || 0) + delta;
       const next = { ...c };
-      if (!qty || qty <= 0) delete next[itemId];
-      else next[itemId] = qty;
+      if (nextQty <= 0) delete next[id];
+      else next[id] = nextQty;
       return next;
     });
   }
 
-  const cartItems = Object.entries(cart).map(([id, qty]) => {
-    const item = menu.find((m) => m.id === Number(id));
-    return { id: Number(id), qty, item };
-  }).filter((c) => c.item);
-  const cartTotal = cartItems.reduce((sum, c) => sum + c.qty * c.item.price, 0);
+  const cartItems = Object.entries(cart)
+    .map(([id, qty]) => ({ id: Number(id), qty, item: menu.find((m) => m.id === Number(id)) }))
+    .filter((c) => c.item);
+  const cartTotal = cartItems.reduce((s, c) => s + c.qty * c.item.price, 0);
 
-  const query = search.trim().toLowerCase();
+  const q = search.trim().toLowerCase();
   const filtered = menu.filter((m) => {
-    const cat = m.category || "Other";
-    if (categoryFilter && cat !== categoryFilter) return false;
-    if (!query) return true;
-    return [m.name, cat].some((v) => (v || "").toLowerCase().includes(query));
+    const c = m.category || "Other";
+    if (cat && c !== cat) return false;
+    return !q || [m.name, c].some((v) => (v || "").toLowerCase().includes(q));
   });
 
-  async function submitOrder() {
+  async function placeOrder() {
     setError("");
-    if (cartItems.length === 0) {
-      setError("Add at least one item to the order");
-      return;
-    }
-    if (!bookingId) {
-      setError("Choose the checked-in room to add this order to");
-      return;
-    }
+    if (cartItems.length === 0) return setError("Add at least one item");
+    if (!bookingId) return setError("Choose a checked-in room");
     setSaving(true);
     try {
       const res = await client.post("/api/restaurant/orders", {
@@ -235,149 +205,82 @@ function NewOrderModal({ menu, bookings, employees, onClose, onPlaced }) {
       });
       onPlaced(res.data);
     } catch (err) {
-      setError(errorMessage(err, "Could not place the order"));
+      setError(errorMessage(err, "Could not place order"));
     } finally {
       setSaving(false);
     }
   }
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-box form-modal maint-modal" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-header">
-          <h3>New room order</h3>
-          <div className="modal-header-actions">
-            <button type="button" className="secondary-btn" onClick={onClose}>Close</button>
+    <Modal
+      open
+      onClose={onClose}
+      title="New Room-Service Order"
+      size="wide"
+      footer={
+        <>
+          <div style={{ marginRight: "auto", fontFamily: "var(--font-display)", fontSize: 15, fontWeight: 800 }}>
+            Total: {money(cartTotal)} <span className="muted" style={{ fontWeight: 500 }}>({cartItems.reduce((s, c) => s + c.qty, 0)} items)</span>
+          </div>
+          <button type="button" className="ui-btn-ghost" onClick={onClose}>Cancel</button>
+          <button type="button" disabled={saving || cartItems.length === 0} onClick={placeOrder}>
+            {saving ? "Placing…" : "Place Order & Bill Room"}
+          </button>
+        </>
+      }
+    >
+      <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+        {error && <div className="error-box">{error}</div>}
+        <div className="ui-form-grid">
+          <div className="ui-field">
+            <label>Checked-in Room *</label>
+            <CustomDropdown allowCustom={false} placeholder="Select room" value={bookingId || null} options={roomOptions} onChange={(v) => setBookingId(v || "")} />
+          </div>
+          <div className="ui-field">
+            <label>Taken By (Optional)</label>
+            <CustomDropdown allowCustom={false} placeholder="Assign staff" value={takenBy || null} options={empOptions} onChange={(v) => setTakenBy(v || "")} />
           </div>
         </div>
-        {error && <div className="error-box">{error}</div>}
-        <div className="modal-form">
-          <label>Room *
-            <CustomDropdown allowCustom={false} placeholder="Select checked-in room"
-              value={bookingId || null} options={roomOptions}
-              onChange={(v) => setBookingId(v)} />
-          </label>
-          <label>Taken by
-            <CustomDropdown allowCustom={false} placeholder="Taken by (optional)"
-              value={takenBy || null} options={employeeOptions}
-              onChange={(v) => setTakenBy(v)} />
-          </label>
 
-          <div className="modal-form-full staff-toolbar">
-            <input className="staff-search" placeholder="Search item or category..."
-              value={search} onChange={(e) => setSearch(e.target.value)} />
-            <CustomDropdown allowCustom={false} placeholder="All categories"
-              value={categoryFilter || null} options={categoryFilterOptions}
-              onChange={(v) => setCategoryFilter(v || "")} />
+        <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+          <div className="ui-search-wrap" style={{ maxWidth: "none" }}>
+            <span className="ui-search-icon"><Search size={15} /></span>
+            <input placeholder="Search menu items…" value={search} onChange={(e) => setSearch(e.target.value)} />
           </div>
+          <div style={{ width: 170 }}>
+            <CustomDropdown allowCustom={false} value={cat} options={[{ value: "", label: "All categories" }, ...categories.map((c) => ({ value: c, label: c }))]} onChange={(v) => setCat(v || "")} />
+          </div>
+        </div>
 
-          <div className="modal-form-full scroll-card-body">
-            <table className="staff-table">
-              <thead>
-                <tr><th>Category</th><th>Item</th><th className="num">Price</th><th className="num">Qty</th></tr>
-              </thead>
+        <div className="ui-card" style={{ maxHeight: 300 }}>
+          <div className="ui-card-body">
+            <table className="ui-table">
+              <thead><tr><th>Item</th><th>Category</th><th className="num">Price</th><th className="actions">Qty</th></tr></thead>
               <tbody>
-                {filtered.map((m) => (
-                  <tr key={m.id}>
-                    <td>{m.category || "Other"}</td>
-                    <td>{m.name}</td>
-                    <td className="num">{money(m.price)}</td>
-                    <td className="num">
-                      <input type="number" min="0" placeholder="0" value={cart[m.id] || ""}
-                        onChange={(e) => setCartQty(m.id, Number(e.target.value))}
-                        style={{ width: 80 }} />
-                    </td>
-                  </tr>
-                ))}
-                {filtered.length === 0 && (
-                  <tr><td colSpan={4} className="muted">
-                    {menu.length === 0 ? "No menu items yet. Add them in the Menu tab." : "No items match your search or filter."}
-                  </td></tr>
-                )}
+                {filtered.map((m) => {
+                  const qty = cart[m.id] || 0;
+                  return (
+                    <tr key={m.id} className={qty > 0 ? "selected" : ""}>
+                      <td style={{ fontWeight: 600 }}>{m.name}</td>
+                      <td className="muted" style={{ fontSize: 12.5 }}>{m.category || "Other"}</td>
+                      <td className="num">{money(m.price)}</td>
+                      <td className="actions">
+                        <div className="ui-row-actions">
+                          <button type="button" className="icon-btn" style={{ width: 28, height: 28 }} onClick={() => adjustQty(m.id, -1)} disabled={qty === 0} aria-label="Decrease"><Minus size={13} /></button>
+                          <span style={{ minWidth: 24, textAlign: "center", fontWeight: 700, fontVariantNumeric: "tabular-nums" }}>{qty}</span>
+                          <button type="button" className="icon-btn" style={{ width: 28, height: 28 }} onClick={() => adjustQty(m.id, 1)} aria-label="Increase"><Plus size={13} /></button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+                {filtered.length === 0 && <tr><td colSpan={4} className="muted" style={{ textAlign: "center", padding: 18 }}>No menu items found.</td></tr>}
               </tbody>
             </table>
           </div>
-
-          <div className="modal-form-full">
-            <span className="rest-total">Cart total: <strong>{money(cartTotal)}</strong></span>
-            {cartItems.length > 0 && (
-              <p className="muted">{cartItems.map((c) => `${c.item.name} x${c.qty}`).join(", ")}</p>
-            )}
-          </div>
-
-          <div className="modal-form-full modal-actions">
-            <button type="button" className="secondary-btn" onClick={onClose}>Cancel</button>
-            <button type="button" disabled={saving || cartItems.length === 0} onClick={submitOrder}>Place order</button>
-          </div>
         </div>
       </div>
-    </div>
-  );
-}
-
-function OrdersTab({ orders, onCancel, onClose, onNewOrder }) {
-  const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState("all");
-
-  const query = search.trim().toLowerCase();
-  const filtered = orders.filter((o) => {
-    if (statusFilter !== "all" && o.status !== statusFilter) return false;
-    if (!query) return true;
-    const itemNames = o.items.map((it) => it.menu_item_name).join(" ");
-    return [o.room_label, o.guest_name, o.booking_code, o.table_no, o.taken_by_name, itemNames]
-      .some((v) => (v || "").toLowerCase().includes(query));
-  });
-
-  return (
-    <section className="card">
-      <div className="inv-card-head">
-        <h3>Orders <span className="muted">({filtered.length === orders.length ? orders.length : `${filtered.length} of ${orders.length}`})</span></h3>
-        <button type="button" onClick={onNewOrder}>+ New order</button>
-      </div>
-
-      <div className="staff-toolbar">
-        <input className="staff-search" placeholder="Search room, guest, item or staff..."
-          value={search} onChange={(e) => setSearch(e.target.value)} />
-        <CustomDropdown allowCustom={false} value={statusFilter} options={ORDER_STATUS_OPTIONS}
-          onChange={(v) => setStatusFilter(v || "all")} />
-      </div>
-
-      <div className="scroll-card-body">
-        <table className="staff-table">
-          <thead>
-            <tr><th>#</th><th>For</th><th>Items</th><th>Taken by</th><th className="num">Total</th><th>Status</th><th></th></tr>
-          </thead>
-          <tbody>
-            {filtered.map((o) => (
-              <tr key={o.id}>
-                <td>{o.id}</td>
-                <td>
-                  {orderFor(o)}
-                  {o.booking_id && o.guest_name && <span className="muted"> · {o.guest_name}</span>}
-                </td>
-                <td>{o.items.map((it) => `${it.menu_item_name} x${it.qty}`).join(", ")}</td>
-                <td>{o.taken_by_name || "-"}</td>
-                <td className="num">{money(o.total)}</td>
-                <td><StatusBadge status={o.status} /></td>
-                <td className="staff-actions">
-                  {o.status === "billed_to_room" && (
-                    <button type="button" className="secondary-btn row-btn" onClick={() => onCancel(o)}>Cancel</button>
-                  )}
-                  {o.status !== "closed" && o.status !== "cancelled" && (
-                    <button type="button" className="secondary-btn row-btn" onClick={() => onClose(o)}>Close</button>
-                  )}
-                </td>
-              </tr>
-            ))}
-            {filtered.length === 0 && (
-              <tr><td colSpan={7} className="muted">
-                {orders.length === 0 ? "No orders yet. Click “+ New order” to place one." : "No orders match your search or filter."}
-              </td></tr>
-            )}
-          </tbody>
-        </table>
-      </div>
-    </section>
+    </Modal>
   );
 }
 
@@ -388,89 +291,156 @@ export default function Restaurant() {
   const [orders, setOrders] = useState([]);
   const [employees, setEmployees] = useState([]);
   const [orderOpen, setOrderOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const [confirmCancel, setConfirmCancel] = useState(null);
 
-  async function loadMenu() {
-    const res = await client.get("/api/restaurant/menu");
-    setMenu(res.data);
+  async function loadAll() {
+    try {
+      const [m, b, o, e] = await Promise.all([
+        client.get("/api/restaurant/menu"),
+        client.get("/api/bookings"),
+        client.get("/api/restaurant/orders"),
+        client.get("/api/employees"),
+      ]);
+      setMenu(m.data);
+      setBookings(b.data.filter((x) => x.status === "checked_in"));
+      setOrders(o.data);
+      setEmployees(e.data);
+    } catch (err) {
+      setError(errorMessage(err, "Could not load restaurant data"));
+    }
   }
 
-  async function loadBookings() {
-    const res = await client.get("/api/bookings");
-    setBookings(res.data.filter((b) => b.status === "checked_in"));
-  }
-
-  async function loadOrders() {
-    const res = await client.get("/api/restaurant/orders");
-    setOrders(res.data);
-  }
-
-  async function loadEmployees() {
-    const res = await client.get("/api/employees");
-    setEmployees(res.data);
-  }
-
-  useEffect(() => {
-    loadMenu();
-    loadBookings();
-    loadOrders();
-    loadEmployees();
-  }, []);
-
-  function openNewOrder() {
-    setNotice("");
-    setError("");
-    setOrderOpen(true);
-  }
-
-  function orderPlaced(o) {
-    setNotice(`Order #${o.id} (${money(o.total)}) added to Room ${o.room_label || "-"}'s bill. It shows on the Billing page.`);
-    setOrderOpen(false);
-    loadOrders();
-  }
+  useEffect(() => { loadAll(); }, []);
 
   async function setOrderStatus(id, status) {
     setError("");
     try {
       await client.patch(`/api/restaurant/orders/${id}/status?status=${status}`);
-      loadOrders();
+      const o = await client.get("/api/restaurant/orders");
+      setOrders(o.data);
     } catch (err) {
-      setError(errorMessage(err, "Could not update the order"));
+      setError(errorMessage(err, "Could not update order"));
     }
   }
 
-  function cancelOrder(o) {
-    const ok = window.confirm(`Cancel order #${o.id}? Its ${money(o.total)} will be removed from Room ${o.room_label || "-"}'s bill.`);
-    if (ok) setOrderStatus(o.id, "cancelled");
-  }
+  const q = search.trim().toLowerCase();
+  const filteredOrders = orders.filter((o) => {
+    if (statusFilter !== "all" && o.status !== statusFilter) return false;
+    if (!q) return true;
+    const itemNames = o.items.map((it) => it.menu_item_name).join(" ");
+    return [o.room_label, o.guest_name, o.booking_code, o.table_no, o.taken_by_name, itemNames]
+      .some((v) => (v || "").toLowerCase().includes(q));
+  });
 
   return (
     <div>
-      <PageTitle title="Restaurant / Room Service" />
+      <PageTitle title="Restaurant & Room Service">
+        <button type="button" onClick={() => { setNotice(""); setError(""); setOrderOpen(true); }}>
+          <Plus size={15} /> New Order
+        </button>
+      </PageTitle>
 
-      <div className="tab-bar" role="tablist">
+      <div className="tabs" role="tablist">
         {TABS.map((t) => (
-          <button key={t.key} type="button" role="tab" aria-selected={tab === t.key}
-            className={`tab-btn${tab === t.key ? " active" : ""}`} onClick={() => setTab(t.key)}>
+          <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} className={`tab-btn${tab === t.key ? " active" : ""}`} onClick={() => setTab(t.key)}>
             {t.label}
           </button>
         ))}
       </div>
 
-      {notice && <div className="success-box">{notice}</div>}
+      {notice && (
+        <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 14px", borderRadius: 10, background: "var(--success-bg)", color: "var(--success-fg)", fontSize: 13, fontWeight: 600 }}>
+          <CheckCircle2 size={16} /> {notice}
+        </div>
+      )}
       {error && <div className="error-box">{error}</div>}
 
-      {tab === "orders" && (
-        <OrdersTab orders={orders} onCancel={cancelOrder}
-          onClose={(o) => setOrderStatus(o.id, "closed")} onNewOrder={openNewOrder} />
+      {tab === "orders" ? (
+        <section className="ui-card ui-card-fill">
+          <div className="ui-toolbar">
+            <div className="ui-toolbar-left">
+              <div className="ui-search-wrap">
+                <span className="ui-search-icon"><Search size={15} /></span>
+                <input placeholder="Search room, guest, dish, or staff…" value={search} onChange={(e) => setSearch(e.target.value)} />
+              </div>
+              <div style={{ width: 170 }}>
+                <CustomDropdown allowCustom={false} value={statusFilter} options={ORDER_STATUS_OPTIONS} onChange={(v) => setStatusFilter(v || "all")} />
+              </div>
+            </div>
+            <span className="ui-card-count">{filteredOrders.length} orders</span>
+          </div>
+
+          <div className="ui-card-body">
+            {filteredOrders.length === 0 ? (
+              <EmptyState icon={ShoppingBag} title="No orders yet" description="Click New Order to send food & drinks to a checked-in room." />
+            ) : (
+              <table className="ui-table">
+                <thead>
+                  <tr><th>#</th><th>Room / Guest</th><th>Items</th><th>Taken By</th><th className="num">Total</th><th>Status</th><th className="actions">Actions</th></tr>
+                </thead>
+                <tbody>
+                  {filteredOrders.map((o) => (
+                    <tr key={o.id}>
+                      <td style={{ fontWeight: 700 }}>#{o.id}</td>
+                      <td>
+                        <strong>{orderFor(o)}</strong>
+                        {o.guest_name && <div className="muted" style={{ fontSize: 12 }}>{o.guest_name}</div>}
+                      </td>
+                      <td>{o.items.map((it) => `${it.menu_item_name} ×${it.qty}`).join(", ")}</td>
+                      <td>{o.taken_by_name || "—"}</td>
+                      <td className="num" style={{ fontWeight: 700 }}>{money(o.total)}</td>
+                      <td><StatusBadge status={o.status} /></td>
+                      <td className="actions">
+                        <div className="ui-row-actions">
+                          {o.status === "billed_to_room" && (
+                            <button type="button" className="ui-btn-sm ui-btn-ghost" style={{ color: "var(--danger-solid)" }} onClick={() => setConfirmCancel(o)}>Cancel</button>
+                          )}
+                          {o.status !== "closed" && o.status !== "cancelled" && (
+                            <button type="button" className="ui-btn-sm ui-btn-ghost" onClick={() => setOrderStatus(o.id, "closed")}>Close</button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </section>
+      ) : (
+        <MenuTab menu={menu} reloadMenu={async () => setMenu((await client.get("/api/restaurant/menu")).data)} />
       )}
-      {tab === "menu" && <MenuTab menu={menu} reloadMenu={loadMenu} />}
 
       {orderOpen && (
-        <NewOrderModal menu={menu} bookings={bookings} employees={employees}
-          onClose={() => setOrderOpen(false)} onPlaced={orderPlaced} />
+        <NewOrderModal
+          menu={menu}
+          bookings={bookings}
+          employees={employees}
+          onClose={() => setOrderOpen(false)}
+          onPlaced={(o) => {
+            setNotice(`Order #${o.id} (${money(o.total)}) billed to Room ${o.room_label || "—"}.`);
+            setOrderOpen(false);
+            loadAll();
+          }}
+        />
       )}
+
+      <ConfirmDialog
+        open={Boolean(confirmCancel)}
+        title="Cancel Room Order"
+        message={`Cancel order #${confirmCancel?.id}? Its ${money(confirmCancel?.total)} will be removed from Room ${confirmCancel?.room_label || "—"}'s folio.`}
+        confirmLabel="Cancel Order"
+        danger
+        onConfirm={async () => {
+          await setOrderStatus(confirmCancel.id, "cancelled");
+          setConfirmCancel(null);
+        }}
+        onCancel={() => setConfirmCancel(null)}
+      />
     </div>
   );
 }
