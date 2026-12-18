@@ -113,17 +113,11 @@
   overflow-y: auto;
   overflow-x: hidden;
   padding: 6px 0 4px;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+  scrollbar-width: none;
 }
 
 .sidebar nav::-webkit-scrollbar {
-  width: 4px;
-}
-
-.sidebar nav::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.16);
-  border-radius: 99px;
+  display: none;
 }
 
 .nav-group {
@@ -192,10 +186,11 @@
   position: relative;
   display: flex;
   align-items: center;
+  justify-content: flex-start;
   gap: 10px;
   width: 100%;
   margin: 0;
-  padding: 6px 10px;
+  padding: 6.5px 10px;
   background: transparent;
   border: none;
   border-radius: 9px;
@@ -205,11 +200,13 @@
   font-weight: 500;
   text-align: left;
   cursor: pointer;
+  box-shadow: none;
 }
 
 .sidebar-tool:hover {
   background: var(--bg-sidebar-hover);
   color: #ffffff;
+  box-shadow: none;
 }
 
 .sidebar-tool .nav-abbr {
@@ -307,10 +304,16 @@
   gap: 10px;
 }
 
+/* Align footer tools exactly with nav icons (override global button centering in components.css) */
+.app-shell:not(.sidebar-collapsed) .sidebar-tool {
+  justify-content: flex-start !important;
+  text-align: left !important;
+}
+
 .app-shell.sidebar-collapsed .sidebar nav a,
 .app-shell.sidebar-collapsed .sidebar-tool,
 .app-shell.sidebar-collapsed .sidebar-user {
-  justify-content: center;
+  justify-content: center !important;
   padding: 9px 0;
 }
 
