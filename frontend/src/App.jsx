@@ -9,6 +9,7 @@ import Companies from "./pages/Companies";
 import Billing from "./pages/Billing";
 import Housekeeping from "./pages/Housekeeping";
 import Staff from "./pages/Staff";
+import RoomCalendar from "./pages/RoomCalendar";
 import Inventory from "./pages/Inventory";
 import Maintenance from "./pages/Maintenance";
 import Restaurant from "./pages/Restaurant";
@@ -73,6 +74,7 @@ export default function App() {
             <Route index element={<HomeRoute />} />
             <Route path="houses" element={<Houses />} />
             <Route path="front-desk" element={<RequireRole roles={["admin", "manager", "receptionist"]}><FrontDesk /></RequireRole>} />
+            <Route path="room-calendar" element={<RequireRole roles={["admin", "manager", "receptionist"]}><RoomCalendar /></RequireRole>} />
             <Route path="guests" element={<RequireRole roles={["admin", "manager", "receptionist"]}><Guests /></RequireRole>} />
             <Route path="companies" element={<RequireRole roles={["admin", "manager", "receptionist"]}><Companies /></RequireRole>} />
             <Route path="billing" element={<RequireRole roles={["admin", "manager", "receptionist"]}><Billing /></RequireRole>} />

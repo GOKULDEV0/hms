@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
@@ -253,7 +253,11 @@ function AvailableRoomsPane({ datesChosen, nights, availability, houseName, sele
   );
 }
 
-export default function FrontDesk() {
+// `embedded` lets other pages (e.g. Room Calendar) reuse the exact same New
+// Reservation modal: only the modal renders, pre-filled from `prefill`
+// ({ house_id, space_ids, check_in_date, check_out_date }); `onEmbeddedClose`
+// fires once the modal is closed or the booking is saved.
+export default function FrontDesk({ embedded = false, prefill = null, onEmbeddedClose = null }) {
   const { user } = useAuth();
   const canDelete = ["admin", "manager"].includes(user?.role);
   const navigate = useNavigate();
@@ -346,6 +350,22 @@ export default function FrontDesk() {
   }
 
   useEffect(() => { loadHouses(); loadGuests(); loadCompanies(); loadBookings(); }, []);
+
+  const embeddedOpened = useRef(false);
+  useEffect(() => {
+    if (!embedded || !prefill || embeddedOpened.current || houses.length === 0) return;
+    embeddedOpened.current = true;
+    setHouseId(prefill.house_id);
+    openBookingModal({
+      booking_type: prefill.booking_type || "rooms",
+      space_ids: prefill.space_ids || [],
+      check_in_date: prefill.check_in_date || "",
+      check_out_date: prefill.check_out_date || "",
+    });
+  }, [embedded, prefill, houses]);
+  useEffect(() => {
+    if (embedded && embeddedOpened.current && !showBookingModal) onEmbeddedClose?.();
+  }, [embedded, showBookingModal]);
 
   useEffect(() => {
     const guestParam = searchParams.get("guest");
@@ -779,6 +799,8 @@ export default function FrontDesk() {
 
   return (
     <div>
+      {!embedded && (
+      <>
       <PageTitle title="Front Desk">
         <button type="button" onClick={() => openBookingModal()}>
           <Plus size={15} /> New Booking
@@ -921,6 +943,8 @@ export default function FrontDesk() {
           )}
         </div>
       </section>
+      </>
+      )}
 
       {/* Slide-Over Reservation Drawer */}
       <Drawer

@@ -6,6 +6,7 @@ import {
   Briefcase,
   Building2,
   CalendarCheck,
+  CalendarDays,
   ChevronsLeft,
   ChevronsRight,
   KeyRound,
@@ -43,6 +44,7 @@ const NAV_GROUPS = [
     label: "Operations",
     items: [
       { to: "/front-desk", label: "Front Desk", icon: CalendarCheck, roles: ["admin", "manager", "receptionist"] },
+      { to: "/room-calendar", label: "Room Calendar", icon: CalendarDays, roles: ["admin", "manager", "receptionist"] },
       { to: "/housekeeping", label: "Housekeeping", icon: Sparkles },
       { to: "/maintenance", label: "Maintenance", icon: Wrench },
       { to: "/restaurant", label: "Restaurant", icon: UtensilsCrossed, roles: ["admin", "manager", "receptionist"] },
