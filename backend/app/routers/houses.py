@@ -159,6 +159,7 @@ def delete_house(
         db.query(models.GuestFeedback).filter(models.GuestFeedback.booking_id == booking.id).delete(synchronize_session=False)
         db.query(models.ServiceLog).filter(models.ServiceLog.booking_id == booking.id).delete(synchronize_session=False)
         db.query(models.BookingSpace).filter(models.BookingSpace.booking_id == booking.id).delete(synchronize_session=False)
+        db.query(models.BookingGuest).filter(models.BookingGuest.booking_id == booking.id).delete(synchronize_session=False)
         if booking.bill:
             db.query(models.Payment).filter(models.Payment.bill_id == booking.bill.id).delete(synchronize_session=False)
             db.delete(booking.bill)

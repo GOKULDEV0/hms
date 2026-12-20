@@ -261,6 +261,7 @@ class GuestFeedbackOut(BaseModel):
 
 class BookingCreate(BaseModel):
     guest_id: int
+    additional_guest_ids: List[int] = []
     house_id: int
     booking_type: BookingType
     space_ids: List[int] = []  # ignored when booking_type == whole_house
@@ -276,6 +277,7 @@ class BookingCreate(BaseModel):
 
 class BookingUpdate(BaseModel):
     guest_id: Optional[int] = None
+    additional_guest_ids: Optional[List[int]] = None
     booking_type: Optional[BookingType] = None
     space_ids: Optional[List[int]] = None
     check_in_date: Optional[date] = None
@@ -290,6 +292,8 @@ class BookingUpdate(BaseModel):
 class GroupRoomIn(BaseModel):
     space_id: int
     guest_id: int
+    additional_guest_ids: List[int] = []
+    price_per_night: Optional[float] = None
     stay_amount: Optional[float] = None
 
 
@@ -325,6 +329,9 @@ class BookingOut(BaseModel):
     actual_check_out: Optional[datetime]
     status: BookingStatus
     guest_name: Optional[str] = None
+    additional_guest_ids: List[int] = []
+    additional_guest_names: List[str] = []
+    guest_names: List[str] = []
     room_names: List[str] = []
     room_ids: List[int] = []
     created_at: Optional[datetime] = None

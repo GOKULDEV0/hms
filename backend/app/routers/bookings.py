@@ -54,21 +54,42 @@ def _check_billed_to(guest: models.Guest, billed_to: models.BillTo) -> None:
         raise HTTPException(status_code=400, detail=f"{guest.full_name} has no company on file to bill")
 
 
+def _validate_additional_guests(db: Session, primary_guest_id: int, raw_ids: list[int] | None) -> list[int]:
+    if not raw_ids:
+        return []
+    deduped = [gid for gid in dict.fromkeys(raw_ids) if gid != primary_guest_id]
+    if not deduped:
+        return []
+    found = {row[0] for row in db.query(models.Guest.id).filter(models.Guest.id.in_(deduped)).all()}
+    missing = [gid for gid in deduped if gid not in found]
+    if missing:
+        raise HTTPException(status_code=404, detail=f"Additional guest not found: {missing[0]}")
+    return deduped
+
+
 def _new_booking(db: Session, *, house_id: int, guest: models.Guest, booking_type, check_in: date, check_out: date,
                  space_ids: list[int], stay_amount: float | None = None, price_per_night: float | None = None,
+                 additional_guest_ids: list[int] | None = None,
                  group_code: str | None = None, bill_mode: str | None = None,
                  billed_to: models.BillTo = models.BillTo.guest, own_bill: bool = True,
                  adults: int = 1, children: int = 0, notes: str | None = None,
                  created_by: int | None = None) -> models.Booking:
-    """Adds one booking (its rooms, and its bill when own_bill) to the session. Does not commit."""
+    """Adds one booking (its rooms, co-guests, and its bill when own_bill) to the session. Does not commit."""
+    nights = max((check_out - check_in).days, 1)
     if stay_amount is not None:
         if stay_amount < 0:
             raise HTTPException(status_code=400, detail="Stay amount cannot be negative")
-        # The typed stay total is what gets billed; keep the nightly figure for reference.
-        nights = max((check_out - check_in).days, 1)
-        price_per_night = round(stay_amount / nights, 2)
-    elif price_per_night is not None and price_per_night < 0:
-        raise HTTPException(status_code=400, detail="Price per night cannot be negative")
+        if price_per_night is not None:
+            if price_per_night < 0:
+                raise HTTPException(status_code=400, detail="Price per night cannot be negative")
+        else:
+            price_per_night = round(stay_amount / nights, 2)
+    elif price_per_night is not None:
+        if price_per_night < 0:
+            raise HTTPException(status_code=400, detail="Price per night cannot be negative")
+        stay_amount = round(price_per_night * nights, 2)
+
+    extra_guest_ids = _validate_additional_guests(db, guest.id, additional_guest_ids)
 
     booking = models.Booking(
         booking_code=_generate_booking_code(db),
@@ -81,7 +102,7 @@ def _new_booking(db: Session, *, house_id: int, guest: models.Guest, booking_typ
         stay_amount=stay_amount,
         group_code=group_code,
         bill_mode=bill_mode,
-        adults=max(adults or 1, 1),
+        adults=max(adults or 1, 1 + len(extra_guest_ids)),
         children=max(children or 0, 0),
         notes=(notes or "").strip() or None,
         status=models.BookingStatus.booked,
@@ -93,6 +114,8 @@ def _new_booking(db: Session, *, house_id: int, guest: models.Guest, booking_typ
 
     for sid in space_ids:
         db.add(models.BookingSpace(booking_id=booking.id, space_id=sid))
+    for gid in extra_guest_ids:
+        db.add(models.BookingGuest(booking_id=booking.id, guest_id=gid))
     db.flush()
     db.refresh(booking)
 
@@ -151,7 +174,8 @@ def create_booking(
     booking = _new_booking(
         db, house_id=payload.house_id, guest=guest, booking_type=payload.booking_type,
         check_in=payload.check_in_date, check_out=payload.check_out_date, space_ids=space_ids,
-        stay_amount=payload.stay_amount, price_per_night=payload.price_per_night, billed_to=billed_to,
+        stay_amount=payload.stay_amount, price_per_night=payload.price_per_night,
+        additional_guest_ids=payload.additional_guest_ids, billed_to=billed_to,
         adults=payload.adults, children=payload.children, notes=payload.notes,
         created_by=current_user.id,
     )
@@ -214,7 +238,9 @@ def create_group_booking(
         bookings.append(_new_booking(
             db, house_id=payload.house_id, guest=guests[r.space_id], booking_type=models.BookingType.rooms,
             check_in=payload.check_in_date, check_out=payload.check_out_date, space_ids=[r.space_id],
-            stay_amount=r.stay_amount, group_code=group_code, bill_mode=payload.bill_mode,
+            stay_amount=r.stay_amount, price_per_night=r.price_per_night,
+            additional_guest_ids=r.additional_guest_ids,
+            group_code=group_code, bill_mode=payload.bill_mode,
             billed_to=payload.billed_to, own_bill=(not unified or i == 0),
             notes=payload.notes, created_by=current_user.id,
         ))
@@ -231,8 +257,13 @@ def create_group_booking(
 
 
 def _with_details(booking: models.Booking) -> models.Booking:
-    """Attach guest name and room names for display (not stored columns)."""
-    booking.guest_name = booking.guest.full_name if booking.guest else None
+    """Attach guest name(s) and room names for display (not stored columns)."""
+    primary_name = booking.guest.full_name if booking.guest else None
+    booking.guest_name = primary_name
+    co_rows = [bg for bg in (booking.co_guests or []) if bg.guest]
+    booking.additional_guest_ids = [bg.guest_id for bg in co_rows]
+    booking.additional_guest_names = [bg.guest.full_name for bg in co_rows]
+    booking.guest_names = ([primary_name] if primary_name else []) + booking.additional_guest_names
     booking.house_name = booking.house.name if booking.house else None
     booking.room_names = [bs.space.name for bs in booking.spaces if bs.space]
     booking.room_ids = [bs.space_id for bs in booking.spaces]
@@ -351,20 +382,37 @@ def update_booking(
     booking.check_out_date = new_check_out
     booking.booking_type = new_type
 
-    if "stay_amount" in fields:
+    nights = max((new_check_out - new_check_in).days, 1)
+    if "stay_amount" in fields and "price_per_night" in fields:
+        if payload.stay_amount is not None and payload.stay_amount < 0:
+            raise HTTPException(status_code=400, detail="Stay amount cannot be negative")
+        if payload.price_per_night is not None and payload.price_per_night < 0:
+            raise HTTPException(status_code=400, detail="Price per night cannot be negative")
+        booking.stay_amount = round(payload.stay_amount, 2) if payload.stay_amount is not None else None
+        booking.price_per_night = round(payload.price_per_night, 2) if payload.price_per_night is not None else None
+        if booking.stay_amount is not None and booking.price_per_night is None:
+            booking.price_per_night = round(booking.stay_amount / nights, 2)
+        elif booking.price_per_night is not None and booking.stay_amount is None:
+            booking.stay_amount = round(booking.price_per_night * nights, 2)
+    elif "stay_amount" in fields:
         if payload.stay_amount is not None and payload.stay_amount < 0:
             raise HTTPException(status_code=400, detail="Stay amount cannot be negative")
         booking.stay_amount = round(payload.stay_amount, 2) if payload.stay_amount is not None else None
         if booking.stay_amount is not None:
-            nights = max((new_check_out - new_check_in).days, 1)
             booking.price_per_night = round(booking.stay_amount / nights, 2)
     elif "price_per_night" in fields:
         if payload.price_per_night is not None and payload.price_per_night < 0:
             raise HTTPException(status_code=400, detail="Price per night cannot be negative")
         booking.price_per_night = round(payload.price_per_night, 2) if payload.price_per_night is not None else None
         if booking.price_per_night is not None:
-            nights = max((new_check_out - new_check_in).days, 1)
             booking.stay_amount = round(booking.price_per_night * nights, 2)
+
+    if "additional_guest_ids" in fields:
+        extra_guest_ids = _validate_additional_guests(db, booking.guest_id, payload.additional_guest_ids)
+        db.query(models.BookingGuest).filter(models.BookingGuest.booking_id == booking.id).delete(synchronize_session=False)
+        for gid in extra_guest_ids:
+            db.add(models.BookingGuest(booking_id=booking.id, guest_id=gid))
+        db.expire(booking, ["co_guests"])
 
     if "adults" in fields and payload.adults is not None:
         if payload.adults < 1:
@@ -412,6 +460,7 @@ def delete_booking(
     db.query(models.GuestFeedback).filter(models.GuestFeedback.booking_id == booking.id).delete(synchronize_session=False)
     db.query(models.ServiceLog).filter(models.ServiceLog.booking_id == booking.id).delete(synchronize_session=False)
     db.query(models.BookingSpace).filter(models.BookingSpace.booking_id == booking.id).delete(synchronize_session=False)
+    db.query(models.BookingGuest).filter(models.BookingGuest.booking_id == booking.id).delete(synchronize_session=False)
     for order in db.query(models.RestaurantOrder).filter(models.RestaurantOrder.booking_id == booking.id).all():
         db.query(models.RestaurantOrderItem).filter(models.RestaurantOrderItem.order_id == order.id).delete(synchronize_session=False)
         db.delete(order)

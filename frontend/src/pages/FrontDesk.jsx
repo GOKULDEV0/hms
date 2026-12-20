@@ -4,8 +4,6 @@ import {
   Ban,
   BedDouble,
   CalendarCheck,
-  ChevronLeft,
-  ChevronRight,
   LogIn,
   LogOut,
   Pencil,
@@ -13,7 +11,9 @@ import {
   Receipt,
   Search,
   Trash2,
+  UserPlus,
   Users,
+  X,
 } from "lucide-react";
 import client from "../api/client";
 import { useAuth } from "../context/AuthContext";
@@ -43,8 +43,6 @@ const STATUS_CHIPS = [
   { value: "cancelled", label: "Cancelled" },
 ];
 
-const TIMELINE_DAYS = 14;
-
 function emptyGuestForm() {
   return {
     full_name: "", phone: "", email: "", id_proof_type: "", id_proof_number: "",
@@ -54,15 +52,25 @@ function emptyGuestForm() {
 
 function emptyBooking() {
   return {
-    booking_type: "rooms", space_ids: [], check_in_date: "", check_out_date: "", stay_amount: "",
-    bill_mode: "separate", billed_to: "guest", adults: "1", children: "0", notes: "",
+    booking_type: "rooms",
+    space_ids: [],
+    check_in_date: "",
+    check_out_date: "",
+    price_per_night: "",
+    stay_amount: "",
+    total_edited: false,
+    bill_mode: "separate",
+    billed_to: "guest",
+    adults: "1",
+    children: "0",
+    notes: "",
   };
 }
 
 function emptyRoomGuest() {
   return {
     full_name: "", phone: "", email: "", id_proof_type: "", id_proof_number: "",
-    company_id: "", stay_amount: "", guest_id: null,
+    company_id: "", price_per_night: "", stay_amount: "", total_edited: false, guest_id: null,
   };
 }
 
@@ -78,16 +86,167 @@ function addDays(iso, n) {
 }
 
 function dayDiff(from, to) {
+  if (!from || !to || to <= from) return 0;
   return Math.round((parseIso(to) - parseIso(from)) / 86400000);
 }
 
-function formatShort(iso) {
-  if (!iso) return "";
-  return parseIso(iso).toLocaleDateString("en-GB", { day: "2-digit", month: "short" });
+function calcTotalStr(rateStr, nights) {
+  if (rateStr === "" || rateStr === null || rateStr === undefined || nights <= 0) return "";
+  const rate = Number(rateStr);
+  if (Number.isNaN(rate) || rate < 0) return "";
+  return String(Math.round(rate * nights * 100) / 100);
 }
 
 function initialsOf(name) {
   return (name || "G").split(/\s+/).map((p) => p[0]).slice(0, 2).join("").toUpperCase();
+}
+
+function CoGuestSelector({ guests, primaryGuestId, value, onChange, onQuickCreate }) {
+  const [pickId, setPickId] = useState("");
+  const [newName, setNewName] = useState("");
+  const [newPhone, setNewPhone] = useState("");
+  const [adding, setAdding] = useState(false);
+
+  const selectedIds = new Set(value.map((g) => g.id));
+  const options = guests
+    .filter((g) => String(g.id) !== String(primaryGuestId) && !selectedIds.has(g.id))
+    .map((g) => ({ value: String(g.id), label: `${g.full_name}${g.phone ? ` · ${g.phone}` : ""}` }));
+
+  function addExisting(idStr) {
+    if (!idStr) return;
+    const g = guests.find((x) => String(x.id) === String(idStr));
+    if (!g) return;
+    if (!selectedIds.has(g.id) && String(g.id) !== String(primaryGuestId)) {
+      onChange([...value, { id: g.id, full_name: g.full_name, phone: g.phone || "" }]);
+    }
+    setPickId("");
+  }
+
+  async function addNew() {
+    if (!newName.trim()) return;
+    setAdding(true);
+    try {
+      const created = await onQuickCreate({ full_name: newName.trim(), phone: newPhone.trim() || null });
+      if (created) {
+        onChange([...value, { id: created.id, full_name: created.full_name, phone: created.phone || "" }]);
+        setNewName("");
+        setNewPhone("");
+      }
+    } finally {
+      setAdding(false);
+    }
+  }
+
+  return (
+    <div style={{ border: "1px solid var(--border)", borderRadius: 10, padding: 12, background: "var(--bg-subtle)", display: "flex", flexDirection: "column", gap: 10 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+        <strong style={{ fontSize: 12.5, display: "inline-flex", alignItems: "center", gap: 6 }}>
+          <Users size={14} /> Additional Guests in Same Room
+        </strong>
+        <span className="muted" style={{ fontSize: 11.5 }}>{value.length} added</span>
+      </div>
+
+      {value.length > 0 && (
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+          {value.map((g) => (
+            <span key={g.id} className="co-guest-chip">
+              <span>{g.full_name}{g.phone ? ` · ${g.phone}` : ""}</span>
+              <button type="button" aria-label={`Remove ${g.full_name}`} onClick={() => onChange(value.filter((x) => x.id !== g.id))}>
+                <X size={13} />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+
+      <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: 8 }}>
+        <CustomDropdown
+          allowCustom={false}
+          placeholder="Select existing guest to add…"
+          value={pickId || null}
+          options={options}
+          onChange={addExisting}
+        />
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+          <input
+            style={{ flex: 1, minWidth: 140 }}
+            placeholder="Or quick-add new member name"
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addNew(); } }}
+          />
+          <input
+            style={{ width: 130 }}
+            placeholder="Phone (opt)"
+            value={newPhone}
+            onChange={(e) => setNewPhone(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); addNew(); } }}
+          />
+          <button type="button" className="ui-btn-sm ui-btn-ghost" disabled={adding || !newName.trim()} onClick={addNew}>
+            <UserPlus size={13} /> {adding ? "Adding…" : "Add"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function AvailableRoomsPane({ datesChosen, nights, availability, houseName, selectedIds, onToggle, readOnly = false }) {
+  const rooms = availability?.rooms || [];
+  const freeCount = rooms.filter((r) => r.available).length;
+  return (
+    <aside className="booking-rooms-pane" aria-label="Available rooms">
+      <div className="booking-rooms-pane-head">
+        <div>
+          <strong style={{ fontSize: 13.5, display: "inline-flex", alignItems: "center", gap: 6 }}>
+            <BedDouble size={15} /> Available Rooms
+          </strong>
+          {houseName && <div className="muted" style={{ fontSize: 11.5 }}>{houseName}{nights > 0 ? ` · ${nights} night${nights > 1 ? "s" : ""}` : ""}</div>}
+        </div>
+        {datesChosen && availability && (
+          <span className="ui-card-count">{freeCount} / {rooms.length} free</span>
+        )}
+      </div>
+
+      {!datesChosen ? (
+        <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+          Pick check-in and check-out dates on the left to see available rooms here.
+        </p>
+      ) : !availability ? (
+        <p className="muted" style={{ margin: 0, fontSize: 13 }}>Checking availability…</p>
+      ) : rooms.length === 0 ? (
+        <p className="muted" style={{ margin: 0, fontSize: 13 }}>No bookable rooms in this property.</p>
+      ) : (
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          {rooms.map((r) => {
+            const picked = selectedIds.includes(r.space_id);
+            const disabled = readOnly ? true : (!r.available && !picked);
+            return (
+              <button
+                key={r.space_id}
+                type="button"
+                disabled={disabled}
+                className={`booking-room-item${picked ? " picked" : ""}`}
+                onClick={() => !readOnly && onToggle?.(r.space_id, picked)}
+              >
+                <div>
+                  <div style={{ fontWeight: 700, fontSize: 13.5 }}>{r.name}</div>
+                  {!r.available && !picked && (
+                    <div style={{ fontSize: 11, opacity: 0.85 }}>
+                      Booked{r.booked_by ? ` · ${r.booked_by}` : ""}
+                    </div>
+                  )}
+                </div>
+                <span style={{ fontSize: 11.5, fontWeight: 700 }}>
+                  {picked ? "Selected" : r.available ? "Free" : "Booked"}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </aside>
+  );
 }
 
 export default function FrontDesk() {
@@ -95,6 +254,7 @@ export default function FrontDesk() {
   const canDelete = ["admin", "manager"].includes(user?.role);
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
+
   const [houses, setHouses] = useState([]);
   const [houseId, setHouseId] = useState(null);
   const [bookings, setBookings] = useState([]);
@@ -106,30 +266,30 @@ export default function FrontDesk() {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
 
-  // Reservation Slide-Over Drawer (Cloudbeds / Mews pattern)
+  // Reservation Slide-Over Drawer
   const [activeBooking, setActiveBooking] = useState(null);
   const [drawerTab, setDrawerTab] = useState("details");
   const [drawerBill, setDrawerBill] = useState(null);
   const [drawerOrders, setDrawerOrders] = useState([]);
   const [drawerErr, setDrawerErr] = useState("");
-  const [confirmAction, setConfirmAction] = useState(null); // { booking, action, label, danger, isGroup? }
+  const [confirmAction, setConfirmAction] = useState(null);
   const [actionBusy, setActionBusy] = useState(false);
 
   // Edit Booking Modal
-  const [editModal, setEditModal] = useState(null); // { booking, form, avail }
+  const [editModal, setEditModal] = useState(null);
   const [editError, setEditError] = useState("");
 
-  // Booking Modal + Guest Master
+  // New Booking Modal + Guest Master
   const [showBookingModal, setShowBookingModal] = useState(false);
   const [form, setForm] = useState(emptyBooking());
   const [availability, setAvailability] = useState(null);
   const [guestForm, setGuestForm] = useState(emptyGuestForm());
   const [selectedGuestId, setSelectedGuestId] = useState(null);
+  const [coGuests, setCoGuests] = useState([]); // [{ id, full_name, phone }]
   const [showSuggestions, setShowSuggestions] = useState(false);
   const [showGuestModal, setShowGuestModal] = useState(false);
   const [guestModalSearch, setGuestModalSearch] = useState("");
   const [guestModalCompany, setGuestModalCompany] = useState("");
-  const [timelineStart, setTimelineStart] = useState(() => localDateISO());
   const [roomGuests, setRoomGuests] = useState({});
   const [submitting, setSubmitting] = useState(false);
 
@@ -209,6 +369,18 @@ export default function FrontDesk() {
     return () => { cancelled = true; };
   }, [showBookingModal, houseId, form.check_in_date, form.check_out_date]);
 
+  async function quickCreateGuest({ full_name, phone }) {
+    try {
+      const res = await client.post("/api/guests", { ...emptyGuestForm(), full_name, phone });
+      setGuests((prev) => [res.data, ...prev]);
+      toastSuccess(`Added guest ${res.data.full_name}`);
+      return res.data;
+    } catch (err) {
+      toastError(err, "Could not add guest");
+      return null;
+    }
+  }
+
   async function openBookingDrawer(booking) {
     setActiveBooking(booking);
     setDrawerTab("details");
@@ -281,18 +453,30 @@ export default function FrontDesk() {
 
   async function openEditBooking(b) {
     setEditError("");
+    const coList = (b.additional_guest_ids || []).map((id, i) => ({
+      id,
+      full_name: (b.additional_guest_names || [])[i] || `Guest #${id}`,
+      phone: guests.find((g) => g.id === id)?.phone || "",
+    }));
+    const nights = Math.max(1, dayDiff(b.check_in_date, b.check_out_date));
+    const initRate = b.price_per_night != null ? String(b.price_per_night) : (b.stay_amount != null ? String(Math.round((b.stay_amount / nights) * 100) / 100) : "");
+    const initTotal = b.stay_amount != null ? String(b.stay_amount) : calcTotalStr(initRate, nights);
+    const isCustom = b.price_per_night != null && b.stay_amount != null
+      && Math.abs(Number(b.stay_amount) - Number(b.price_per_night) * nights) > 0.01;
     const init = {
       guest_id: String(b.guest_id),
       booking_type: b.booking_type,
       space_ids: b.room_ids || [],
       check_in_date: b.check_in_date,
       check_out_date: b.check_out_date,
-      stay_amount: b.stay_amount != null ? String(b.stay_amount) : "",
+      price_per_night: initRate,
+      stay_amount: initTotal,
+      total_edited: isCustom,
       adults: String(b.adults ?? 1),
       children: String(b.children ?? 0),
       notes: b.notes || "",
     };
-    setEditModal({ booking: b, form: init, avail: null });
+    setEditModal({ booking: b, form: init, coGuests: coList, avail: null });
     try {
       const av = await client.get("/api/bookings/availability", {
         params: { house_id: b.house_id, check_in: b.check_in_date, check_out: b.check_out_date, exclude_booking_id: b.id },
@@ -314,7 +498,7 @@ export default function FrontDesk() {
   async function saveEditBooking(e) {
     e.preventDefault();
     if (!editModal) return;
-    const { booking, form: f } = editModal;
+    const { booking, form: f, coGuests: editCo } = editModal;
     setEditError("");
     if (!f.check_in_date || !f.check_out_date || f.check_out_date <= f.check_in_date) {
       return setEditError("Check-out date must be after check-in date");
@@ -326,10 +510,12 @@ export default function FrontDesk() {
     try {
       const res = await client.put(`/api/bookings/${booking.id}`, {
         guest_id: Number(f.guest_id),
+        additional_guest_ids: editCo.map((g) => g.id).filter((id) => String(id) !== String(f.guest_id)),
         booking_type: f.booking_type,
         space_ids: f.booking_type === "rooms" ? f.space_ids.map(Number) : undefined,
         check_in_date: f.check_in_date,
         check_out_date: f.check_out_date,
+        price_per_night: f.price_per_night !== "" ? Number(f.price_per_night) : null,
         stay_amount: f.stay_amount !== "" ? Number(f.stay_amount) : null,
         adults: Number(f.adults) || 1,
         children: Number(f.children) || 0,
@@ -373,6 +559,7 @@ export default function FrontDesk() {
     setRoomGuests({});
     setGuestForm(emptyGuestForm());
     setSelectedGuestId(null);
+    setCoGuests([]);
     setAvailability(null);
     setShowBookingModal(true);
   }
@@ -394,8 +581,46 @@ export default function FrontDesk() {
       company_id: g.company_id ? String(g.company_id) : "",
     });
     setSelectedGuestId(g.id);
+    setCoGuests((prev) => prev.filter((x) => x.id !== g.id));
     setShowSuggestions(false);
     setShowGuestModal(false);
+  }
+
+  function updateDates(nextIn, nextOut) {
+    setForm((f) => {
+      const n = dayDiff(nextIn, nextOut);
+      const nextStay = !f.total_edited && f.price_per_night !== "" && n > 0
+        ? calcTotalStr(f.price_per_night, n)
+        : f.stay_amount;
+      return { ...f, check_in_date: nextIn, check_out_date: nextOut, stay_amount: nextStay };
+    });
+    const n = dayDiff(nextIn, nextOut);
+    if (n > 0) {
+      setRoomGuests((prev) => {
+        const next = { ...prev };
+        for (const [sid, rg] of Object.entries(next)) {
+          if (!rg.total_edited && rg.price_per_night !== "") {
+            next[sid] = { ...rg, stay_amount: calcTotalStr(rg.price_per_night, n) };
+          }
+        }
+        return next;
+      });
+    }
+  }
+
+  function handleRateChange(val) {
+    setForm((f) => {
+      const n = dayDiff(f.check_in_date, f.check_out_date);
+      return {
+        ...f,
+        price_per_night: val,
+        stay_amount: !f.total_edited ? (n > 0 ? calcTotalStr(val, n) : val) : f.stay_amount,
+      };
+    });
+  }
+
+  function handleTotalChange(val) {
+    setForm((f) => ({ ...f, stay_amount: val, total_edited: val !== "" }));
   }
 
   function setRoomGuest(spaceId, patch) {
@@ -417,27 +642,25 @@ export default function FrontDesk() {
       : { full_name: value, guest_id: null });
   }
 
-  const datesChosen = form.check_in_date && form.check_out_date && form.check_out_date > form.check_in_date;
+  const datesChosen = Boolean(form.check_in_date && form.check_out_date && form.check_out_date > form.check_in_date);
+  const nightsCount = dayDiff(form.check_in_date, form.check_out_date);
   const isWhole = form.booking_type === "whole_house";
   const currentHouse = houses.find((h) => h.id === houseId);
-  const timelineRooms = currentHouse ? currentHouse.spaces.filter((s) => s.kind === "room" && s.is_bookable !== false) : [];
-  const todayIso = localDateISO();
-  const timelineDays = Array.from({ length: TIMELINE_DAYS }, (_, i) => addDays(timelineStart, i));
-  const liveBookings = bookings.filter((b) => b.status !== "cancelled");
+  const houseRooms = currentHouse ? currentHouse.spaces.filter((s) => s.kind === "room" && s.is_bookable !== false) : [];
 
   async function createWholeHouseBooking() {
     if (!datesChosen) return setError("Pick check-in and check-out dates first");
-    if (timelineRooms.length === 0) return setError("This house has no bookable rooms yet");
+    if (houseRooms.length === 0) return setError("This house has no bookable rooms yet");
     if (availability && !availability.rooms.every((r) => r.available)) {
       return setError("Some rooms are already booked for these dates");
     }
-    const missing = timelineRooms.find((r) => !(roomGuests[r.id]?.full_name || "").trim());
+    const missing = houseRooms.find((r) => !(roomGuests[r.id]?.full_name || "").trim());
     if (missing) return setError(`Enter the guest name for room ${missing.name}`);
 
     setSubmitting(true);
     try {
       const rooms = [];
-      for (const r of timelineRooms) {
+      for (const r of houseRooms) {
         const rg = roomGuests[r.id];
         let guestId = rg.guest_id;
         if (guestId) {
@@ -464,6 +687,7 @@ export default function FrontDesk() {
         rooms.push({
           space_id: r.id,
           guest_id: guestId,
+          price_per_night: rg.price_per_night !== "" ? Number(rg.price_per_night) : null,
           stay_amount: rg.stay_amount !== "" ? Number(rg.stay_amount) : null,
         });
       }
@@ -473,9 +697,11 @@ export default function FrontDesk() {
         check_out_date: form.check_out_date,
         bill_mode: form.bill_mode,
         billed_to: form.billed_to,
+        notes: (form.notes || "").trim() || null,
         rooms,
       });
       setShowBookingModal(false);
+      toastSuccess("Whole-house booking created");
       loadGuests();
       loadBookings(houseId);
     } catch (err) {
@@ -492,9 +718,9 @@ export default function FrontDesk() {
       await createWholeHouseBooking();
       return;
     }
-    if (!guestForm.full_name.trim()) return setError("Enter the guest's name");
+    if (!guestForm.full_name.trim()) return setError("Enter the primary guest's name");
     if (!datesChosen) return setError("Choose a check-out date after check-in");
-    if (form.space_ids.length === 0) return setError("Select at least one room");
+    if (form.space_ids.length === 0) return setError("Select at least one room on the right");
 
     setSubmitting(true);
     try {
@@ -507,12 +733,17 @@ export default function FrontDesk() {
       else guestId = (await client.post("/api/guests", guestPayload)).data.id;
 
       await client.post("/api/bookings", {
-        ...form,
         house_id: houseId,
         guest_id: guestId,
+        additional_guest_ids: coGuests.map((g) => g.id).filter((id) => id !== guestId),
+        booking_type: form.booking_type,
         space_ids: form.space_ids.map(Number),
+        check_in_date: form.check_in_date,
+        check_out_date: form.check_out_date,
+        price_per_night: form.price_per_night !== "" ? Number(form.price_per_night) : null,
         stay_amount: form.stay_amount !== "" ? Number(form.stay_amount) : null,
-        adults: Number(form.adults) || 1,
+        billed_to: form.billed_to,
+        adults: Math.max(Number(form.adults) || 1, 1 + coGuests.length),
         children: Number(form.children) || 0,
         notes: (form.notes || "").trim() || null,
       });
@@ -527,31 +758,15 @@ export default function FrontDesk() {
     }
   }
 
-  function bookingsForRoom(room) {
-    return liveBookings.filter((b) => b.booking_type === "whole_house" || (b.room_ids || []).includes(room.id));
-  }
-
-  function roomBusyOn(room, day) {
-    return bookingsForRoom(room).some((b) => b.check_in_date <= day && day < b.check_out_date);
-  }
-
-  function barsFor(room) {
-    return bookingsForRoom(room)
-      .map((b) => ({
-        b,
-        start: Math.max(0, dayDiff(timelineStart, b.check_in_date)),
-        end: Math.min(TIMELINE_DAYS, dayDiff(timelineStart, b.check_out_date)),
-      }))
-      .filter((x) => x.end > x.start);
-  }
-
   const q = search.trim().toLowerCase();
   const visibleBookings = bookings.filter((b) => {
     if (statusFilter !== "all" && b.status !== statusFilter) return false;
     if (!q) return true;
-    return [b.booking_code, b.guest_name, ...(b.room_names || [])]
+    return [b.booking_code, b.guest_name, ...(b.additional_guest_names || []), ...(b.room_names || [])]
       .some((v) => String(v ?? "").toLowerCase().includes(q));
   });
+
+  const editNights = editModal ? dayDiff(editModal.form.check_in_date, editModal.form.check_out_date) : 0;
 
   return (
     <div>
@@ -572,103 +787,7 @@ export default function FrontDesk() {
 
       {error && !showBookingModal && <div className="error-box">{error}</div>}
 
-      {/* Tape Chart Card (Pinned Top) */}
-      <section className="ui-card" style={{ flexShrink: 0 }}>
-        <div className="ui-toolbar">
-          <div className="ui-toolbar-left">
-            <button
-              type="button"
-              className="icon-btn"
-              style={{ width: 32, height: 32 }}
-              aria-label="Previous week"
-              onClick={() => setTimelineStart(addDays(timelineStart, -7))}
-            >
-              <ChevronLeft size={16} />
-            </button>
-            <strong style={{ fontFamily: "var(--font-display)", fontSize: 13.5, minWidth: 160, textAlign: "center" }}>
-              {formatShort(timelineStart)} — {formatShort(addDays(timelineStart, TIMELINE_DAYS - 1))}
-            </strong>
-            <button
-              type="button"
-              className="icon-btn"
-              style={{ width: 32, height: 32 }}
-              aria-label="Next week"
-              onClick={() => setTimelineStart(addDays(timelineStart, 7))}
-            >
-              <ChevronRight size={16} />
-            </button>
-            <button type="button" className="ui-btn-sm ui-btn-ghost" onClick={() => setTimelineStart(localDateISO())}>
-              Today
-            </button>
-          </div>
-          <div className="ui-toolbar-right" style={{ gap: 14, fontSize: 12, color: "var(--text-muted)" }}>
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}><i className="tl-swatch booked" style={{ background: "#0284c7" }} />Booked</span>
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}><i className="tl-swatch checked_in" style={{ background: "var(--brand)" }} />In-house</span>
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}><i className="tl-swatch checked_out" />Checked out</span>
-            <span>Click bar to inspect · empty cell to book</span>
-          </div>
-        </div>
-
-        <div className="tl-wrap" style={{ margin: 0, borderRadius: 0, border: "none", maxHeight: "34vh", overflow: "auto" }}>
-          <div className="tl-grid">
-            <div className="tl-head tl-corner" style={{ gridRow: 1, gridColumn: 1 }}>Room</div>
-            {timelineDays.map((d, i) => (
-              <div key={d} className={`tl-head tl-day-head${d === todayIso ? " today" : ""}`} style={{ gridRow: 1, gridColumn: i + 2 }}>
-                {parseIso(d).toLocaleDateString("en-GB", { weekday: "short" })}
-                <br />
-                {parseIso(d).getDate()}
-              </div>
-            ))}
-
-            {timelineRooms.map((room, ri) => {
-              const row = ri + 2;
-              return (
-                <div key={room.id} style={{ display: "contents" }}>
-                  <div className="tl-room tl-room-cell" style={{ gridRow: row, gridColumn: 1 }}>{room.name}</div>
-                  {timelineDays.map((d, i) => {
-                    const busy = roomBusyOn(room, d);
-                    return (
-                      <button
-                        key={d}
-                        type="button"
-                        className={`tl-cell${d === todayIso ? " today" : ""}`}
-                        disabled={busy}
-                        title={busy ? "Occupied" : `Book ${room.name} from ${d}`}
-                        style={{ gridRow: row, gridColumn: i + 2 }}
-                        onClick={() => openBookingModal({
-                          booking_type: "rooms",
-                          space_ids: [room.id],
-                          check_in_date: d,
-                          check_out_date: addDays(d, 1),
-                        })}
-                      />
-                    );
-                  })}
-                  {barsFor(room).map(({ b, start, end }) => (
-                    <div
-                      key={`${room.id}-${b.id}`}
-                      role="button"
-                      tabIndex={0}
-                      className={`tl-bar ${b.status} tl-bar-${b.status}`}
-                      style={{ gridRow: row, gridColumn: `${start + 2} / ${end + 2}` }}
-                      onClick={() => openBookingDrawer(b)}
-                      onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") openBookingDrawer(b); }}
-                      title={`${b.guest_name || "Guest"} · ${b.booking_code} (${b.status})`}
-                    >
-                      {b.guest_name || b.booking_code}
-                    </div>
-                  ))}
-                </div>
-              );
-            })}
-          </div>
-          {!loading && timelineRooms.length === 0 && (
-            <EmptyState icon={BedDouble} title="No bookable rooms" description="Add rooms under Houses & Rooms to populate the calendar." />
-          )}
-        </div>
-      </section>
-
-      {/* Bookings List Card (Fills Remaining Height, Internal Scroll) */}
+      {/* Full-Height Booked List Card */}
       <section className="ui-card ui-card-fill">
         <div className="ui-toolbar">
           <div className="ui-toolbar-left">
@@ -701,18 +820,21 @@ export default function FrontDesk() {
         </div>
 
         <div className="ui-card-body">
-          {visibleBookings.length === 0 ? (
+          {loading ? (
+            <p className="muted" style={{ padding: 24 }}>Loading bookings…</p>
+          ) : visibleBookings.length === 0 ? (
             <EmptyState
               icon={CalendarCheck}
               title="No bookings match"
-              description="Click an empty cell in the timeline or use New Booking above."
+              description="Click New Booking above to create a reservation."
+              action={<button type="button" onClick={() => openBookingModal()}><Plus size={14} /> New Booking</button>}
             />
           ) : (
             <table className="ui-table">
               <thead>
                 <tr>
                   <th>Code</th>
-                  <th>Guest</th>
+                  <th>Guest(s)</th>
                   <th>Rooms</th>
                   <th>Stay Dates</th>
                   <th>Type</th>
@@ -722,60 +844,80 @@ export default function FrontDesk() {
                 </tr>
               </thead>
               <tbody>
-                {visibleBookings.map((b) => (
-                  <tr
-                    key={b.id}
-                    className={`clickable${activeBooking?.id === b.id ? " selected" : ""}`}
-                    onClick={() => openBookingDrawer(b)}
-                  >
-                    <td style={{ fontWeight: 700, fontFamily: "var(--font-display)" }}>{b.booking_code}</td>
-                    <td>
-                      <div className="ui-name-cell">
-                        <span className="ui-avatar">{initialsOf(b.guest_name)}</span>
-                        <span>{b.guest_name || "—"}</span>
-                      </div>
-                    </td>
-                    <td>{b.booking_type === "whole_house" ? "All rooms" : (b.room_names?.join(", ") || "—")}</td>
-                    <td className="muted" style={{ fontSize: 12.5 }}>{b.check_in_date} → {b.check_out_date}</td>
-                    <td>{b.booking_type === "whole_house" ? "Whole house" : "Rooms"}</td>
-                    <td className="num" style={{ fontWeight: 600 }}>
-                      {b.stay_amount != null ? money(b.stay_amount)
-                        : b.price_per_night != null ? `${money(b.price_per_night)} / nt` : "—"}
-                    </td>
-                    <td><StatusBadge status={b.status} /></td>
-                    <td className="actions">
-                      <div className="ui-row-actions" onClick={(e) => e.stopPropagation()}>
-                        {b.status === "booked" && (
-                          <button type="button" className="ui-btn-sm ui-btn-success" onClick={() => requestAction(b, "check-in")}>
-                            <LogIn size={13} /> Check in
-                          </button>
-                        )}
-                        {b.status === "checked_in" && (
-                          <button type="button" className="ui-btn-sm" onClick={() => requestAction(b, "check-out")}>
-                            <LogOut size={13} /> Check out
-                          </button>
-                        )}
-                        {b.status === "booked" && (
-                          <button type="button" className="ui-btn-sm ui-btn-ghost" style={{ color: "var(--danger-solid)" }} onClick={() => requestAction(b, "cancel")}>
-                            Cancel
-                          </button>
-                        )}
-                        {b.status !== "booked" && b.status !== "checked_in" && (
-                          <button type="button" className="ui-btn-sm ui-btn-ghost" onClick={() => openBookingDrawer(b)}>
-                            View
-                          </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                {visibleBookings.map((b) => {
+                  const extraCount = (b.additional_guest_names || []).length;
+                  const n = Math.max(1, dayDiff(b.check_in_date, b.check_out_date));
+                  return (
+                    <tr
+                      key={b.id}
+                      className={`clickable${activeBooking?.id === b.id ? " selected" : ""}`}
+                      onClick={() => openBookingDrawer(b)}
+                    >
+                      <td style={{ fontWeight: 700, fontFamily: "var(--font-display)" }}>{b.booking_code}</td>
+                      <td>
+                        <div className="ui-name-cell">
+                          <span className="ui-avatar">{initialsOf(b.guest_name)}</span>
+                          <div>
+                            <span>{b.guest_name || "—"}</span>
+                            {extraCount > 0 && (
+                              <span className="ui-card-count" style={{ marginLeft: 6 }} title={b.additional_guest_names.join(", ")}>
+                                +{extraCount}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </td>
+                      <td>{b.booking_type === "whole_house" ? "All rooms" : (b.room_names?.join(", ") || "—")}</td>
+                      <td className="muted" style={{ fontSize: 12.5 }}>
+                        {b.check_in_date} → {b.check_out_date}
+                        <div style={{ fontSize: 11 }}>{n} night{n > 1 ? "s" : ""}</div>
+                      </td>
+                      <td>{b.booking_type === "whole_house" ? "Whole house" : "Rooms"}</td>
+                      <td className="num" style={{ fontWeight: 600 }}>
+                        {b.stay_amount != null ? (
+                          <>
+                            {money(b.stay_amount)}
+                            {b.price_per_night != null && (
+                              <div className="muted" style={{ fontSize: 11, fontWeight: 500 }}>{money(b.price_per_night)} / nt</div>
+                            )}
+                          </>
+                        ) : b.price_per_night != null ? `${money(b.price_per_night)} / nt` : "—"}
+                      </td>
+                      <td><StatusBadge status={b.status} /></td>
+                      <td className="actions">
+                        <div className="ui-row-actions" onClick={(e) => e.stopPropagation()}>
+                          {b.status === "booked" && (
+                            <button type="button" className="ui-btn-sm ui-btn-success" onClick={() => requestAction(b, "check-in")}>
+                              <LogIn size={13} /> Check in
+                            </button>
+                          )}
+                          {b.status === "checked_in" && (
+                            <button type="button" className="ui-btn-sm" onClick={() => requestAction(b, "check-out")}>
+                              <LogOut size={13} /> Check out
+                            </button>
+                          )}
+                          {b.status === "booked" && (
+                            <button type="button" className="ui-btn-sm ui-btn-ghost" style={{ color: "var(--danger-solid)" }} onClick={() => requestAction(b, "cancel")}>
+                              Cancel
+                            </button>
+                          )}
+                          {b.status !== "booked" && b.status !== "checked_in" && (
+                            <button type="button" className="ui-btn-sm ui-btn-ghost" onClick={() => openBookingDrawer(b)}>
+                              View
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           )}
         </div>
       </section>
 
-      {/* Slide-Over Reservation Drawer (Mews / Cloudbeds Pattern) */}
+      {/* Slide-Over Reservation Drawer */}
       <Drawer
         open={Boolean(activeBooking)}
         onClose={() => setActiveBooking(null)}
@@ -850,6 +992,14 @@ export default function FrontDesk() {
               <div className="ui-info-val">{Math.max(1, dayDiff(activeBooking.check_in_date, activeBooking.check_out_date))} night(s)</div>
             </div>
             <div>
+              <div className="ui-info-label">Rate per Night</div>
+              <div className="ui-info-val">{activeBooking.price_per_night != null ? money(activeBooking.price_per_night) : "—"}</div>
+            </div>
+            <div>
+              <div className="ui-info-label">Stay Total</div>
+              <div className="ui-info-val">{activeBooking.stay_amount != null ? money(activeBooking.stay_amount) : "—"}</div>
+            </div>
+            <div>
               <div className="ui-info-label">Check-in</div>
               <div className="ui-info-val">{activeBooking.check_in_date}</div>
             </div>
@@ -865,6 +1015,18 @@ export default function FrontDesk() {
               <div className="ui-info-label">Actual Check-out</div>
               <div className="ui-info-val">{activeBooking.actual_check_out ? new Date(activeBooking.actual_check_out).toLocaleString() : "—"}</div>
             </div>
+            <div style={{ gridColumn: "span 2" }}>
+              <div className="ui-info-label">Guests ({(activeBooking.guest_names || []).length || 1})</div>
+              <div className="ui-info-val">
+                {(activeBooking.guest_names && activeBooking.guest_names.length > 0)
+                  ? activeBooking.guest_names.join(", ")
+                  : (activeBooking.guest_name || "—")}
+              </div>
+            </div>
+            <div>
+              <div className="ui-info-label">Headcount</div>
+              <div className="ui-info-val">{activeBooking.adults || 1} adult(s){activeBooking.children ? `, ${activeBooking.children} child(ren)` : ""}</div>
+            </div>
             {activeBooking.group_code && (
               <div style={{ gridColumn: "span 2", display: "flex", flexDirection: "column", gap: 8 }}>
                 <div className="ui-info-label">Group / Bill Mode</div>
@@ -876,10 +1038,6 @@ export default function FrontDesk() {
                 </div>
               </div>
             )}
-            <div>
-              <div className="ui-info-label">Guests</div>
-              <div className="ui-info-val">{activeBooking.adults || 1} adult(s){activeBooking.children ? `, ${activeBooking.children} child(ren)` : ""}</div>
-            </div>
             {activeBooking.notes && (
               <div style={{ gridColumn: "span 2" }}>
                 <div className="ui-info-label">Notes</div>
@@ -929,7 +1087,6 @@ export default function FrontDesk() {
         )}
       </Drawer>
 
-      {/* In-app Confirm Dialog (Check-in / Check-out / Cancel) */}
       <ConfirmDialog
         open={Boolean(confirmAction)}
         title={confirmAction?.label}
@@ -941,12 +1098,12 @@ export default function FrontDesk() {
         onCancel={() => setConfirmAction(null)}
       />
 
-      {/* New Booking Modal */}
+      {/* New Booking Modal (Left: form & guests · Right: available rooms) */}
       <Modal
         open={showBookingModal}
         onClose={closeBookingModal}
         title="New Reservation"
-        size="wide"
+        size="xl"
         footer={
           <>
             <button type="button" className="ui-btn-ghost" onClick={() => setShowGuestModal(true)} style={{ marginRight: "auto" }}>
@@ -959,264 +1116,313 @@ export default function FrontDesk() {
           </>
         }
       >
-        <form id="hms-new-booking-form" onSubmit={createBooking} style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+        <form id="hms-new-booking-form" onSubmit={createBooking} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
           {error && <div className="error-box">{error}</div>}
 
-          <div className="ui-form-grid cols-3">
-            <div className="ui-field">
-              <label>Booking Type</label>
-              <CustomDropdown
-                value={form.booking_type}
-                allowCustom={false}
-                options={BOOKING_TYPE_OPTIONS}
-                onChange={(v) => setForm({ ...form, booking_type: v, space_ids: [] })}
-              />
-            </div>
-            <div className="ui-field">
-              <label>Check-in Date</label>
-              <CalendarPicker
-                placeholder="Pick check-in"
-                value={form.check_in_date}
-                onChange={(v) => setForm({
-                  ...form,
-                  check_in_date: v,
-                  check_out_date: form.check_out_date && form.check_out_date <= v ? "" : form.check_out_date,
-                })}
-              />
-            </div>
-            <div className="ui-field">
-              <label>Check-out Date</label>
-              <CalendarPicker
-                placeholder="Pick check-out"
-                value={form.check_out_date}
-                minDate={form.check_in_date ? addDays(form.check_in_date, 1) : undefined}
-                onChange={(v) => setForm({ ...form, check_out_date: v })}
-              />
-            </div>
-          </div>
-
-          {!isWhole ? (
-            <>
-              <div className="ui-form-grid">
-                <div className="ui-field" style={{ position: "relative" }}>
-                  <label>Guest Name *</label>
-                  <input
-                    placeholder="Type guest name or pick from directory"
-                    value={guestForm.full_name}
-                    onChange={(e) => {
-                      const v = e.target.value;
-                      setGuestForm({ ...guestForm, full_name: v });
-                      // Typing a different name clears the linked guest ID so we never silently overwrite another guest.
-                      const matched = selectedGuestId && guests.find((g) => g.id === selectedGuestId);
-                      if (!v || (matched && matched.full_name.trim().toLowerCase() !== v.trim().toLowerCase())) {
-                        setSelectedGuestId(null);
-                      }
-                      setShowSuggestions(true);
-                    }}
-                    onFocus={() => setShowSuggestions(true)}
-                    onBlur={() => setTimeout(() => setShowSuggestions(false), 150)}
-                  />
-                  {showSuggestions && nameSuggestions.length > 0 && (
-                    <div className="typeahead-suggestions" style={{ width: "100%" }}>
-                      {nameSuggestions.map((g) => (
-                        <div key={g.id} className="typeahead-item" onMouseDown={() => selectGuest(g)}>
-                          <strong>{g.full_name}</strong>{g.company_name ? ` (${g.company_name})` : ""}
-                          {g.phone ? <span className="muted"> · {g.phone}</span> : null}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
+          <div className="booking-modal-split">
+            {/* LEFT COLUMN */}
+            <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+              <div className="ui-form-grid cols-3">
                 <div className="ui-field">
-                  <label>Phone</label>
-                  <input placeholder="Phone number" value={guestForm.phone} onChange={(e) => setGuestForm({ ...guestForm, phone: e.target.value })} />
-                </div>
-                <div className="ui-field">
-                  <label>Email</label>
-                  <input placeholder="Email address" value={guestForm.email} onChange={(e) => setGuestForm({ ...guestForm, email: e.target.value })} />
-                </div>
-                <div className="ui-field">
-                  <label>Company</label>
+                  <label>Booking Type</label>
                   <CustomDropdown
-                    placeholder="No company"
-                    value={guestForm.company_id || null}
+                    value={form.booking_type}
                     allowCustom={false}
-                    options={companies.map((c) => ({ value: String(c.id), label: c.name }))}
-                    onChange={(v) => setGuestForm({ ...guestForm, company_id: v || "" })}
+                    options={BOOKING_TYPE_OPTIONS}
+                    onChange={(v) => setForm({ ...form, booking_type: v, space_ids: [] })}
                   />
                 </div>
                 <div className="ui-field">
-                  <label>ID Proof Type</label>
-                  <CustomDropdown
-                    placeholder="Select ID type"
-                    value={guestForm.id_proof_type || null}
-                    allowCustom
-                    options={proofTypeOptions}
-                    onChange={(v) => setGuestForm({ ...guestForm, id_proof_type: v || "" })}
+                  <label>Check-in Date</label>
+                  <CalendarPicker
+                    placeholder="Pick check-in"
+                    value={form.check_in_date}
+                    onChange={(v) => {
+                      const nextOut = form.check_out_date && form.check_out_date <= v ? "" : form.check_out_date;
+                      updateDates(v, nextOut);
+                    }}
                   />
                 </div>
                 <div className="ui-field">
-                  <label>ID Proof Number</label>
-                  <input placeholder="Document number" value={guestForm.id_proof_number} onChange={(e) => setGuestForm({ ...guestForm, id_proof_number: e.target.value })} />
-                </div>
-                <div className="ui-field">
-                  <label>Total Stay Amount (₹)</label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    placeholder="e.g. 4500"
-                    value={form.stay_amount}
-                    onChange={(e) => setForm({ ...form, stay_amount: e.target.value })}
+                  <label>Check-out Date{nightsCount > 0 ? ` (${nightsCount} nt${nightsCount > 1 ? "s" : ""})` : ""}</label>
+                  <CalendarPicker
+                    placeholder="Pick check-out"
+                    value={form.check_out_date}
+                    minDate={form.check_in_date ? addDays(form.check_in_date, 1) : undefined}
+                    onChange={(v) => updateDates(form.check_in_date, v)}
                   />
-                </div>
-                <div className="ui-field">
-                  <label>Bill To</label>
-                  <div className="ui-chips" style={{ width: "fit-content" }}>
-                    <button type="button" className={`ui-chip${form.billed_to === "guest" ? " active" : ""}`} onClick={() => setForm({ ...form, billed_to: "guest" })}>Guest</button>
-                    <button type="button" className={`ui-chip${form.billed_to === "company" ? " active" : ""}`} onClick={() => setForm({ ...form, billed_to: "company" })}>Company</button>
-                  </div>
-                </div>
-                <div className="ui-field">
-                  <label>Address</label>
-                  <textarea rows={2} placeholder="Guest address" value={guestForm.address} onChange={(e) => setGuestForm({ ...guestForm, address: e.target.value })} style={{ minHeight: 54 }} />
-                </div>
-                <div className="ui-field">
-                  <label>Preferences / Notes</label>
-                  <textarea rows={2} placeholder="Special requests" value={guestForm.preferences} onChange={(e) => setGuestForm({ ...guestForm, preferences: e.target.value })} style={{ minHeight: 54 }} />
-                </div>
-                <div className="ui-field">
-                  <label>Adults</label>
-                  <input type="number" min="1" value={form.adults} onChange={(e) => setForm({ ...form, adults: e.target.value })} />
-                </div>
-                <div className="ui-field">
-                  <label>Children</label>
-                  <input type="number" min="0" value={form.children} onChange={(e) => setForm({ ...form, children: e.target.value })} />
-                </div>
-                <div className="ui-field span-2">
-                  <label>Booking Notes</label>
-                  <input placeholder="Early check-in, extra bed, etc." value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
                 </div>
               </div>
 
-              <div>
-                <div className="ui-info-label" style={{ marginBottom: 8 }}>Available Rooms for Selected Dates</div>
-                {!datesChosen ? (
-                  <p className="muted" style={{ margin: 0 }}>Pick check-in and check-out dates above to see available rooms.</p>
-                ) : availability && availability.rooms.length > 0 ? (
-                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(190px, 1fr))", gap: 8 }}>
-                    {availability.rooms.map((r) => {
-                      const picked = form.space_ids.includes(r.space_id);
+              {!isWhole ? (
+                <>
+                  <div className="ui-form-grid">
+                    <div className="ui-field" style={{ position: "relative" }}>
+                      <label>Primary Guest Name *</label>
+                      <input
+                        placeholder="Type guest name or pick from directory"
+                        value={guestForm.full_name}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          setGuestForm({ ...guestForm, full_name: v });
+                          const matched = selectedGuestId && guests.find((g) => g.id === selectedGuestId);
+                          if (!v || (matched && matched.full_name.trim().toLowerCase() !== v.trim().toLowerCase())) {
+                            setSelectedGuestId(null);
+                          }
+                          setShowSuggestions(true);
+                        }}
+                        onFocus={() => setShowSuggestions(true)}
+                        onBlur={() => setTimeout(() => setShowSuggestions(false), 150)}
+                      />
+                      {showSuggestions && nameSuggestions.length > 0 && (
+                        <div className="typeahead-suggestions" style={{ width: "100%" }}>
+                          {nameSuggestions.map((g) => (
+                            <div key={g.id} className="typeahead-item" onMouseDown={() => selectGuest(g)}>
+                              <strong>{g.full_name}</strong>{g.company_name ? ` (${g.company_name})` : ""}
+                              {g.phone ? <span className="muted"> · {g.phone}</span> : null}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                    <div className="ui-field">
+                      <label>Phone</label>
+                      <input placeholder="Phone number" value={guestForm.phone} onChange={(e) => setGuestForm({ ...guestForm, phone: e.target.value })} />
+                    </div>
+                    <div className="ui-field">
+                      <label>Email</label>
+                      <input placeholder="Email address" value={guestForm.email} onChange={(e) => setGuestForm({ ...guestForm, email: e.target.value })} />
+                    </div>
+                    <div className="ui-field">
+                      <label>Company</label>
+                      <CustomDropdown
+                        placeholder="No company"
+                        value={guestForm.company_id || null}
+                        allowCustom={false}
+                        options={companies.map((c) => ({ value: String(c.id), label: c.name }))}
+                        onChange={(v) => setGuestForm({ ...guestForm, company_id: v || "" })}
+                      />
+                    </div>
+                    <div className="ui-field">
+                      <label>ID Proof Type</label>
+                      <CustomDropdown
+                        placeholder="Select ID type"
+                        value={guestForm.id_proof_type || null}
+                        allowCustom
+                        options={proofTypeOptions}
+                        onChange={(v) => setGuestForm({ ...guestForm, id_proof_type: v || "" })}
+                      />
+                    </div>
+                    <div className="ui-field">
+                      <label>ID Proof Number</label>
+                      <input placeholder="Document number" value={guestForm.id_proof_number} onChange={(e) => setGuestForm({ ...guestForm, id_proof_number: e.target.value })} />
+                    </div>
+
+                    {/* Nightly Rate ↔ Auto-Calculated Stay Total */}
+                    <div className="ui-field">
+                      <label>Rate per Day / Night (₹)</label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        placeholder="e.g. 1500"
+                        value={form.price_per_night}
+                        onChange={(e) => handleRateChange(e.target.value)}
+                      />
+                    </div>
+                    <div className="ui-field">
+                      <label style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                        <span>Total Stay Amount (₹)</span>
+                        {form.total_edited && form.price_per_night !== "" && nightsCount > 0 && (
+                          <button
+                            type="button"
+                            className="link-btn"
+                            style={{ fontSize: 11, padding: 0 }}
+                            onClick={() => setForm((f) => ({
+                              ...f,
+                              total_edited: false,
+                              stay_amount: calcTotalStr(f.price_per_night, nightsCount),
+                            }))}
+                          >
+                            Reset auto
+                          </button>
+                        )}
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        placeholder={nightsCount > 0 && form.price_per_night ? calcTotalStr(form.price_per_night, nightsCount) : "Auto-calculated"}
+                        value={form.stay_amount}
+                        onChange={(e) => handleTotalChange(e.target.value)}
+                      />
+                      {nightsCount > 0 && form.price_per_night !== "" && (
+                        <span className="muted" style={{ fontSize: 11 }}>
+                          {form.total_edited
+                            ? `Custom total (auto: ${money(Number(form.price_per_night) * nightsCount)})`
+                            : `${money(Number(form.price_per_night))} × ${nightsCount} night${nightsCount > 1 ? "s" : ""}`}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="ui-field">
+                      <label>Bill To</label>
+                      <div className="ui-chips" style={{ width: "fit-content" }}>
+                        <button type="button" className={`ui-chip${form.billed_to === "guest" ? " active" : ""}`} onClick={() => setForm({ ...form, billed_to: "guest" })}>Guest</button>
+                        <button type="button" className={`ui-chip${form.billed_to === "company" ? " active" : ""}`} onClick={() => setForm({ ...form, billed_to: "company" })}>Company</button>
+                      </div>
+                    </div>
+                    <div className="ui-field" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                      <div className="ui-field">
+                        <label>Adults</label>
+                        <input type="number" min="1" value={form.adults} onChange={(e) => setForm({ ...form, adults: e.target.value })} />
+                      </div>
+                      <div className="ui-field">
+                        <label>Children</label>
+                        <input type="number" min="0" value={form.children} onChange={(e) => setForm({ ...form, children: e.target.value })} />
+                      </div>
+                    </div>
+                    <div className="ui-field">
+                      <label>Address</label>
+                      <textarea rows={2} placeholder="Guest address" value={guestForm.address} onChange={(e) => setGuestForm({ ...guestForm, address: e.target.value })} style={{ minHeight: 50 }} />
+                    </div>
+                    <div className="ui-field">
+                      <label>Preferences / Booking Notes</label>
+                      <textarea rows={2} placeholder="Special requests" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} style={{ minHeight: 50 }} />
+                    </div>
+                  </div>
+
+                  {/* Multi-guest / co-members in same room */}
+                  <CoGuestSelector
+                    guests={guests}
+                    primaryGuestId={selectedGuestId}
+                    value={coGuests}
+                    onChange={(next) => {
+                      setCoGuests(next);
+                      setForm((f) => ({
+                        ...f,
+                        adults: String(Math.max(Number(f.adults) || 1, 1 + next.length)),
+                      }));
+                    }}
+                    onQuickCreate={quickCreateGuest}
+                  />
+                </>
+              ) : (
+                <>
+                  <div className="ui-form-grid">
+                    <div className="ui-field">
+                      <label>Billing Mode</label>
+                      <div className="ui-chips" style={{ width: "fit-content" }}>
+                        <button type="button" className={`ui-chip${form.bill_mode === "unified" ? " active" : ""}`} onClick={() => setForm({ ...form, bill_mode: "unified" })}>One Unified Bill</button>
+                        <button type="button" className={`ui-chip${form.bill_mode === "separate" ? " active" : ""}`} onClick={() => setForm({ ...form, bill_mode: "separate" })}>Separate per Room</button>
+                      </div>
+                    </div>
+                    <div className="ui-field">
+                      <label>Bill To</label>
+                      <div className="ui-chips" style={{ width: "fit-content" }}>
+                        <button type="button" className={`ui-chip${form.billed_to === "guest" ? " active" : ""}`} onClick={() => setForm({ ...form, billed_to: "guest" })}>Guest</button>
+                        <button type="button" className={`ui-chip${form.billed_to === "company" ? " active" : ""}`} onClick={() => setForm({ ...form, billed_to: "company" })}>Company</button>
+                      </div>
+                    </div>
+                  </div>
+                  <datalist id="room-guest-names">
+                    {guests.map((g) => <option key={g.id} value={g.full_name} />)}
+                  </datalist>
+                  <div style={{ display: "grid", gap: 10 }}>
+                    {houseRooms.map((r) => {
+                      const rg = roomGuests[r.id] || emptyRoomGuest();
                       return (
-                        <button
-                          key={r.space_id}
-                          type="button"
-                          disabled={!r.available}
-                          className={picked ? "" : "ui-btn-ghost"}
-                          style={{
-                            justifyContent: "space-between",
-                            padding: "10px 12px",
-                            borderRadius: 10,
-                            opacity: r.available ? 1 : 0.5,
-                          }}
-                          onClick={() => setForm((f) => ({
-                            ...f,
-                            space_ids: picked
-                              ? f.space_ids.filter((id) => id !== r.space_id)
-                              : [...f.space_ids, r.space_id],
-                          }))}
-                        >
-                          <span style={{ fontWeight: 700 }}>{r.name}</span>
-                          <span style={{ fontSize: 11 }}>{r.available ? (picked ? "Selected" : "Free") : "Booked"}</span>
-                        </button>
+                        <div key={r.id} className="room-guest-card">
+                          <div className="room-guest-head">{r.name}</div>
+                          <div className="ui-form-grid cols-3">
+                            <div className="ui-field">
+                              <label>Guest Name *</label>
+                              <input list="room-guest-names" placeholder="Guest name" value={rg.full_name} onChange={(e) => pickRoomGuestName(r.id, e.target.value)} />
+                            </div>
+                            <div className="ui-field">
+                              <label>Phone</label>
+                              <input placeholder="Phone" value={rg.phone} onChange={(e) => setRoomGuest(r.id, { phone: e.target.value })} />
+                            </div>
+                            <div className="ui-field">
+                              <label>Company</label>
+                              <CustomDropdown
+                                placeholder="No company"
+                                value={rg.company_id || null}
+                                allowCustom={false}
+                                options={companies.map((c) => ({ value: String(c.id), label: c.name }))}
+                                onChange={(v) => setRoomGuest(r.id, { company_id: v || "" })}
+                              />
+                            </div>
+                            <div className="ui-field">
+                              <label>Rate / Night (₹)</label>
+                              <input
+                                type="number"
+                                min="0"
+                                step="0.01"
+                                placeholder="Daily rate"
+                                value={rg.price_per_night}
+                                onChange={(e) => {
+                                  const rate = e.target.value;
+                                  setRoomGuest(r.id, {
+                                    price_per_night: rate,
+                                    stay_amount: !rg.total_edited ? (nightsCount > 0 ? calcTotalStr(rate, nightsCount) : rate) : rg.stay_amount,
+                                  });
+                                }}
+                              />
+                            </div>
+                            <div className="ui-field">
+                              <label>Total Stay (₹)</label>
+                              <input
+                                type="number"
+                                min="0"
+                                step="0.01"
+                                placeholder="Auto total"
+                                value={rg.stay_amount}
+                                onChange={(e) => setRoomGuest(r.id, { stay_amount: e.target.value, total_edited: e.target.value !== "" })}
+                              />
+                            </div>
+                            <div className="ui-field">
+                              <label>ID Type</label>
+                              <CustomDropdown
+                                placeholder="ID proof type"
+                                value={rg.id_proof_type || null}
+                                allowCustom={false}
+                                options={proofTypeOptions}
+                                onChange={(v) => setRoomGuest(r.id, { id_proof_type: v || "" })}
+                              />
+                            </div>
+                          </div>
+                        </div>
                       );
                     })}
                   </div>
-                ) : (
-                  <p className="muted" style={{ margin: 0 }}>No rooms available.</p>
-                )}
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="ui-form-grid">
-                <div className="ui-field">
-                  <label>Billing Mode</label>
-                  <div className="ui-chips" style={{ width: "fit-content" }}>
-                    <button type="button" className={`ui-chip${form.bill_mode === "unified" ? " active" : ""}`} onClick={() => setForm({ ...form, bill_mode: "unified" })}>One Unified Bill</button>
-                    <button type="button" className={`ui-chip${form.bill_mode === "separate" ? " active" : ""}`} onClick={() => setForm({ ...form, bill_mode: "separate" })}>Separate per Room</button>
-                  </div>
-                </div>
-                <div className="ui-field">
-                  <label>Bill To</label>
-                  <div className="ui-chips" style={{ width: "fit-content" }}>
-                    <button type="button" className={`ui-chip${form.billed_to === "guest" ? " active" : ""}`} onClick={() => setForm({ ...form, billed_to: "guest" })}>Guest</button>
-                    <button type="button" className={`ui-chip${form.billed_to === "company" ? " active" : ""}`} onClick={() => setForm({ ...form, billed_to: "company" })}>Company</button>
-                  </div>
-                </div>
-              </div>
-              <datalist id="room-guest-names">
-                {guests.map((g) => <option key={g.id} value={g.full_name} />)}
-              </datalist>
-              <div style={{ display: "grid", gap: 10 }}>
-                {timelineRooms.map((r) => {
-                  const rg = roomGuests[r.id] || emptyRoomGuest();
-                  return (
-                    <div key={r.id} className="room-guest-card">
-                      <div className="room-guest-head">{r.name}</div>
-                      <div className="ui-form-grid cols-3">
-                        <div className="ui-field">
-                          <label>Guest Name *</label>
-                          <input list="room-guest-names" placeholder="Guest name" value={rg.full_name} onChange={(e) => pickRoomGuestName(r.id, e.target.value)} />
-                        </div>
-                        <div className="ui-field">
-                          <label>Phone</label>
-                          <input placeholder="Phone" value={rg.phone} onChange={(e) => setRoomGuest(r.id, { phone: e.target.value })} />
-                        </div>
-                        <div className="ui-field">
-                          <label>Stay Amount (₹)</label>
-                          <input type="number" min="0" step="0.01" placeholder="Amount" value={rg.stay_amount} onChange={(e) => setRoomGuest(r.id, { stay_amount: e.target.value })} />
-                        </div>
-                        <div className="ui-field">
-                          <label>Company</label>
-                          <CustomDropdown
-                            placeholder="No company"
-                            value={rg.company_id || null}
-                            allowCustom={false}
-                            options={companies.map((c) => ({ value: String(c.id), label: c.name }))}
-                            onChange={(v) => setRoomGuest(r.id, { company_id: v || "" })}
-                          />
-                        </div>
-                        <div className="ui-field">
-                          <label>ID Type</label>
-                          <CustomDropdown
-                            placeholder="ID proof type"
-                            value={rg.id_proof_type || null}
-                            allowCustom={false}
-                            options={proofTypeOptions}
-                            onChange={(v) => setRoomGuest(r.id, { id_proof_type: v || "" })}
-                          />
-                        </div>
-                        <div className="ui-field">
-                          <label>ID Number</label>
-                          <input placeholder="Document #" value={rg.id_proof_number} onChange={(e) => setRoomGuest(r.id, { id_proof_number: e.target.value })} />
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </>
-          )}
+                </>
+              )}
+            </div>
+
+            {/* RIGHT COLUMN: Available Rooms */}
+            <AvailableRoomsPane
+              datesChosen={datesChosen}
+              nights={nightsCount}
+              availability={availability}
+              houseName={currentHouse?.name}
+              selectedIds={isWhole ? houseRooms.map((r) => r.id) : form.space_ids}
+              readOnly={isWhole}
+              onToggle={(spaceId, picked) => setForm((f) => ({
+                ...f,
+                space_ids: picked ? f.space_ids.filter((id) => id !== spaceId) : [...f.space_ids, spaceId],
+              }))}
+            />
+          </div>
         </form>
       </Modal>
 
-      {/* Edit Booking Modal */}
+      {/* Edit Booking Modal (2-column split + multi-guest + nightly auto-calc) */}
       <Modal
         open={Boolean(editModal)}
         onClose={() => setEditModal(null)}
         title={`Edit Booking — ${editModal?.booking?.booking_code || ""}`}
-        size="wide"
+        size="xl"
         footer={
           <>
             <button type="button" className="ui-btn-ghost" onClick={() => setEditModal(null)}>Cancel</button>
@@ -1229,88 +1435,156 @@ export default function FrontDesk() {
         {editModal && (
           <form id="edit-booking-form" onSubmit={saveEditBooking} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
             {editError && <div className="error-box">{editError}</div>}
-            <div className="ui-form-grid cols-3">
-              <div className="ui-field">
-                <label>Guest</label>
-                <CustomDropdown
-                  allowCustom={false}
-                  value={editModal.form.guest_id}
-                  options={guests.map((g) => ({ value: String(g.id), label: g.full_name }))}
-                  onChange={(v) => setEditModal({ ...editModal, form: { ...editModal.form, guest_id: v } })}
-                />
-              </div>
-              <div className="ui-field">
-                <label>Check-in Date</label>
-                <CalendarPicker
-                  value={editModal.form.check_in_date}
-                  onChange={(v) => {
-                    const nextOut = editModal.form.check_out_date <= v ? addDays(v, 1) : editModal.form.check_out_date;
-                    setEditModal({ ...editModal, form: { ...editModal.form, check_in_date: v, check_out_date: nextOut } });
-                    refreshEditAvail(editModal.booking, v, nextOut);
-                  }}
-                />
-              </div>
-              <div className="ui-field">
-                <label>Check-out Date</label>
-                <CalendarPicker
-                  value={editModal.form.check_out_date}
-                  minDate={editModal.form.check_in_date ? addDays(editModal.form.check_in_date, 1) : undefined}
-                  onChange={(v) => {
-                    setEditModal({ ...editModal, form: { ...editModal.form, check_out_date: v } });
-                    refreshEditAvail(editModal.booking, editModal.form.check_in_date, v);
-                  }}
-                />
-              </div>
-              <div className="ui-field">
-                <label>Stay Amount (₹)</label>
-                <input
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  value={editModal.form.stay_amount}
-                  onChange={(e) => setEditModal({ ...editModal, form: { ...editModal.form, stay_amount: e.target.value } })}
-                />
-              </div>
-              <div className="ui-field">
-                <label>Adults</label>
-                <input type="number" min="1" value={editModal.form.adults} onChange={(e) => setEditModal({ ...editModal, form: { ...editModal.form, adults: e.target.value } })} />
-              </div>
-              <div className="ui-field">
-                <label>Children</label>
-                <input type="number" min="0" value={editModal.form.children} onChange={(e) => setEditModal({ ...editModal, form: { ...editModal.form, children: e.target.value } })} />
-              </div>
-              <div className="ui-field span-3">
-                <label>Notes</label>
-                <input value={editModal.form.notes} onChange={(e) => setEditModal({ ...editModal, form: { ...editModal.form, notes: e.target.value } })} />
-              </div>
-            </div>
-            {editModal.form.booking_type === "rooms" && editModal.avail?.rooms?.length > 0 && (
-              <div>
-                <div className="ui-info-label" style={{ marginBottom: 8 }}>Rooms (click to toggle)</div>
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))", gap: 8 }}>
-                  {editModal.avail.rooms.map((r) => {
-                    const picked = editModal.form.space_ids.includes(r.space_id);
-                    return (
-                      <button
-                        key={r.space_id}
-                        type="button"
-                        disabled={!r.available && !picked}
-                        className={picked ? "" : "ui-btn-ghost"}
-                        style={{ justifyContent: "space-between", padding: "8px 12px", borderRadius: 10, opacity: r.available || picked ? 1 : 0.5 }}
-                        onClick={() => setEditModal((prev) => {
-                          const cur = prev.form.space_ids;
-                          const next = picked ? cur.filter((id) => id !== r.space_id) : [...cur, r.space_id];
-                          return { ...prev, form: { ...prev.form, space_ids: next } };
-                        })}
-                      >
-                        <span style={{ fontWeight: 700 }}>{r.name}</span>
-                        <span style={{ fontSize: 11 }}>{picked ? "Selected" : r.available ? "Free" : "Booked"}</span>
-                      </button>
-                    );
-                  })}
+            <div className="booking-modal-split">
+              <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+                <div className="ui-form-grid cols-3">
+                  <div className="ui-field">
+                    <label>Primary Guest</label>
+                    <CustomDropdown
+                      allowCustom={false}
+                      value={editModal.form.guest_id}
+                      options={guests.map((g) => ({ value: String(g.id), label: g.full_name }))}
+                      onChange={(v) => setEditModal((prev) => ({
+                        ...prev,
+                        form: { ...prev.form, guest_id: v },
+                        coGuests: prev.coGuests.filter((x) => String(x.id) !== String(v)),
+                      }))}
+                    />
+                  </div>
+                  <div className="ui-field">
+                    <label>Check-in Date</label>
+                    <CalendarPicker
+                      value={editModal.form.check_in_date}
+                      onChange={(v) => {
+                        const nextOut = editModal.form.check_out_date <= v ? addDays(v, 1) : editModal.form.check_out_date;
+                        const n = dayDiff(v, nextOut);
+                        setEditModal((prev) => ({
+                          ...prev,
+                          form: {
+                            ...prev.form,
+                            check_in_date: v,
+                            check_out_date: nextOut,
+                            stay_amount: !prev.form.total_edited && prev.form.price_per_night !== "" ? calcTotalStr(prev.form.price_per_night, n) : prev.form.stay_amount,
+                          },
+                        }));
+                        refreshEditAvail(editModal.booking, v, nextOut);
+                      }}
+                    />
+                  </div>
+                  <div className="ui-field">
+                    <label>Check-out Date{editNights > 0 ? ` (${editNights} nt${editNights > 1 ? "s" : ""})` : ""}</label>
+                    <CalendarPicker
+                      value={editModal.form.check_out_date}
+                      minDate={editModal.form.check_in_date ? addDays(editModal.form.check_in_date, 1) : undefined}
+                      onChange={(v) => {
+                        const n = dayDiff(editModal.form.check_in_date, v);
+                        setEditModal((prev) => ({
+                          ...prev,
+                          form: {
+                            ...prev.form,
+                            check_out_date: v,
+                            stay_amount: !prev.form.total_edited && prev.form.price_per_night !== "" ? calcTotalStr(prev.form.price_per_night, n) : prev.form.stay_amount,
+                          },
+                        }));
+                        refreshEditAvail(editModal.booking, editModal.form.check_in_date, v);
+                      }}
+                    />
+                  </div>
+                  <div className="ui-field">
+                    <label>Rate per Day / Night (₹)</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={editModal.form.price_per_night}
+                      onChange={(e) => {
+                        const rate = e.target.value;
+                        setEditModal((prev) => ({
+                          ...prev,
+                          form: {
+                            ...prev.form,
+                            price_per_night: rate,
+                            stay_amount: !prev.form.total_edited ? (editNights > 0 ? calcTotalStr(rate, editNights) : rate) : prev.form.stay_amount,
+                          },
+                        }));
+                      }}
+                    />
+                  </div>
+                  <div className="ui-field">
+                    <label style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      <span>Total Stay Amount (₹)</span>
+                      {editModal.form.total_edited && editModal.form.price_per_night !== "" && editNights > 0 && (
+                        <button
+                          type="button"
+                          className="link-btn"
+                          style={{ fontSize: 11, padding: 0 }}
+                          onClick={() => setEditModal((prev) => ({
+                            ...prev,
+                            form: {
+                              ...prev.form,
+                              total_edited: false,
+                              stay_amount: calcTotalStr(prev.form.price_per_night, editNights),
+                            },
+                          }))}
+                        >
+                          Reset auto
+                        </button>
+                      )}
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={editModal.form.stay_amount}
+                      onChange={(e) => setEditModal((prev) => ({
+                        ...prev,
+                        form: { ...prev.form, stay_amount: e.target.value, total_edited: e.target.value !== "" },
+                      }))}
+                    />
+                  </div>
+                  <div className="ui-field" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
+                    <div className="ui-field">
+                      <label>Adults</label>
+                      <input type="number" min="1" value={editModal.form.adults} onChange={(e) => setEditModal({ ...editModal, form: { ...editModal.form, adults: e.target.value } })} />
+                    </div>
+                    <div className="ui-field">
+                      <label>Children</label>
+                      <input type="number" min="0" value={editModal.form.children} onChange={(e) => setEditModal({ ...editModal, form: { ...editModal.form, children: e.target.value } })} />
+                    </div>
+                  </div>
+                  <div className="ui-field span-3">
+                    <label>Notes</label>
+                    <input value={editModal.form.notes} onChange={(e) => setEditModal({ ...editModal, form: { ...editModal.form, notes: e.target.value } })} />
+                  </div>
                 </div>
+
+                <CoGuestSelector
+                  guests={guests}
+                  primaryGuestId={editModal.form.guest_id}
+                  value={editModal.coGuests}
+                  onChange={(next) => setEditModal((prev) => ({
+                    ...prev,
+                    coGuests: next,
+                    form: { ...prev.form, adults: String(Math.max(Number(prev.form.adults) || 1, 1 + next.length)) },
+                  }))}
+                  onQuickCreate={quickCreateGuest}
+                />
               </div>
-            )}
+
+              <AvailableRoomsPane
+                datesChosen={editNights > 0}
+                nights={editNights}
+                availability={editModal.avail}
+                houseName={editModal.booking.house_name}
+                selectedIds={editModal.form.space_ids}
+                readOnly={editModal.form.booking_type !== "rooms"}
+                onToggle={(spaceId, picked) => setEditModal((prev) => {
+                  const cur = prev.form.space_ids;
+                  const next = picked ? cur.filter((id) => id !== spaceId) : [...cur, spaceId];
+                  return { ...prev, form: { ...prev.form, space_ids: next } };
+                })}
+              />
+            </div>
           </form>
         )}
       </Modal>

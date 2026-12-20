@@ -84,10 +84,11 @@ def delete_guest(
     if not guest:
         raise HTTPException(status_code=404, detail="Guest not found")
     booking_count = db.query(models.Booking).filter(models.Booking.guest_id == guest_id).count()
-    if booking_count > 0:
+    co_guest_count = db.query(models.BookingGuest).filter(models.BookingGuest.guest_id == guest_id).count()
+    if booking_count > 0 or co_guest_count > 0:
         raise HTTPException(
             status_code=400,
-            detail=f"Cannot delete guest with {booking_count} booking(s) on record.",
+            detail=f"Cannot delete guest with {booking_count + co_guest_count} booking link(s) on record.",
         )
     db.query(models.GuestFeedback).filter(models.GuestFeedback.guest_id == guest_id).delete(synchronize_session=False)
     db.delete(guest)

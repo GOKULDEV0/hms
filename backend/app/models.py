@@ -202,7 +202,23 @@ class Booking(Base):
     guest = relationship("Guest")
     house = relationship("House")
     spaces = relationship("BookingSpace", back_populates="booking", cascade="all, delete-orphan")
+    co_guests = relationship("BookingGuest", back_populates="booking", cascade="all, delete-orphan")
     bill = relationship("Bill", back_populates="booking", uselist=False)
+
+
+class BookingGuest(Base):
+    """Additional guests / members staying under the same booking."""
+    __tablename__ = "booking_guests"
+    __table_args__ = (
+        UniqueConstraint("booking_id", "guest_id", name="uq_booking_guest"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    booking_id = Column(Integer, ForeignKey("bookings.id"), nullable=False)
+    guest_id = Column(Integer, ForeignKey("guests.id"), nullable=False)
+
+    booking = relationship("Booking", back_populates="co_guests")
+    guest = relationship("Guest")
 
 
 class BookingSpace(Base):
