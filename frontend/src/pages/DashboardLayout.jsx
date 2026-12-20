@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   BarChart3,
   BedDouble,
@@ -151,7 +151,11 @@ export default function DashboardLayout() {
       <div className="sidebar-backdrop" onClick={() => setMobileOpen(false)} aria-hidden="true" />
       <aside className="sidebar" aria-label="Main navigation">
         <div className="sidebar-head">
-          <NavLink to="/" className="brand-lockup">
+          <button
+            type="button"
+            className="brand-lockup brand-lockup-btn"
+            onClick={() => navigate(role === "housekeeping" ? "/housekeeping" : "/")}
+          >
             <span className="brand-mark" aria-hidden="true">
               <Building2 size={18} strokeWidth={2.2} />
             </span>
@@ -159,7 +163,7 @@ export default function DashboardLayout() {
               <span className="brand-name">Rockfort</span>
               <span className="brand-sub">Hotel Suite</span>
             </span>
-          </NavLink>
+          </button>
           <button
             type="button"
             className="sidebar-toggle"
@@ -180,13 +184,23 @@ export default function DashboardLayout() {
                 <div className="nav-group-label">{group.label}</div>
                 {visible.map((item) => {
                   const Icon = item.icon;
+                  const isActive = item.end
+                    ? location.pathname === item.to
+                    : location.pathname === item.to || location.pathname.startsWith(`${item.to}/`);
                   return (
-                    <NavLink key={item.to} to={item.to} end={item.end} title={item.label}>
+                    <button
+                      key={item.to}
+                      type="button"
+                      className={`nav-item${isActive ? " active" : ""}`}
+                      aria-current={isActive ? "page" : undefined}
+                      title={item.label}
+                      onClick={() => navigate(item.to)}
+                    >
                       <span className="nav-icon" aria-hidden="true">
                         <Icon size={17} strokeWidth={1.9} />
                       </span>
                       <span className="nav-label">{item.label}</span>
-                    </NavLink>
+                    </button>
                   );
                 })}
               </div>

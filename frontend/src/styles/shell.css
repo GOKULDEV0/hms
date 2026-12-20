@@ -46,6 +46,22 @@
   color: var(--text-inverse);
 }
 
+.brand-lockup-btn {
+  background: transparent;
+  border: none;
+  padding: 0;
+  margin: 0;
+  box-shadow: none;
+  cursor: pointer;
+  text-align: left;
+  justify-content: flex-start;
+}
+
+.brand-lockup-btn:hover {
+  background: transparent;
+  box-shadow: none;
+}
+
 .brand-mark {
   width: 34px;
   height: 34px;
@@ -137,26 +153,40 @@
   white-space: nowrap;
 }
 
-.sidebar nav a {
+.sidebar nav a,
+.sidebar nav .nav-item {
   display: flex;
   align-items: center;
+  justify-content: flex-start;
   gap: 10px;
+  width: 100%;
+  margin: 0;
   padding: 6.5px 10px;
+  border: none;
   border-radius: 9px;
+  background: transparent;
   color: var(--sidebar-text);
   text-decoration: none;
+  font: inherit;
   font-size: 13px;
   font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  box-shadow: none;
   transition: background 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
   white-space: nowrap;
 }
 
-.sidebar nav a:hover {
+.sidebar nav a:hover,
+.sidebar nav .nav-item:hover {
   background: var(--bg-sidebar-hover);
   color: #ffffff;
+  box-shadow: none;
 }
 
-.sidebar nav a.active {
+.sidebar nav a.active,
+.sidebar nav .nav-item.active,
+.sidebar nav .nav-item.active:hover {
   background: var(--bg-sidebar-active);
   color: #ffffff;
   font-weight: 600;
@@ -311,6 +341,7 @@
 }
 
 .app-shell.sidebar-collapsed .sidebar nav a,
+.app-shell.sidebar-collapsed .sidebar nav .nav-item,
 .app-shell.sidebar-collapsed .sidebar-tool,
 .app-shell.sidebar-collapsed .sidebar-user {
   justify-content: center !important;

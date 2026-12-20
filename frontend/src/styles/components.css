@@ -106,12 +106,12 @@ button {
   transition: background 0.14s ease, transform 0.08s ease, box-shadow 0.14s ease, border-color 0.14s ease;
 }
 
-button:hover:not(:disabled) {
+button:hover:where(:not(:disabled)) {
   background: var(--brand-hover);
   box-shadow: 0 4px 12px rgba(15, 118, 110, 0.22);
 }
 
-button:active:not(:disabled) {
+button:active:where(:not(:disabled)) {
   transform: translateY(0.5px);
 }
 

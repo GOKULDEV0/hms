@@ -458,15 +458,18 @@
   box-shadow: none;
 }
 
-.drawer-tab:hover {
+.drawer-tab:hover:not(:disabled) {
   background: transparent;
   color: var(--text-primary);
   box-shadow: none;
 }
 
-.drawer-tab.active {
+.drawer-tab.active,
+.drawer-tab.active:hover:not(:disabled) {
   color: var(--brand);
   border-bottom-color: var(--brand);
+  background: transparent;
+  box-shadow: none;
 }
 
 .drawer-body {
