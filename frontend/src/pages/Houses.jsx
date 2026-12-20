@@ -123,10 +123,6 @@ function SpaceFields({ space, setSpace, roomTypeOptions, bathOptions, mode = "ad
         <label>Name *</label>
         <input placeholder="e.g. Room 101" value={space.name} onChange={(e) => setSpace({ ...space, name: e.target.value })} />
       </div>
-      <div className="ui-field">
-        <label>Floor</label>
-        <input placeholder="e.g. 1" value={space.floor || ""} onChange={(e) => setSpace({ ...space, floor: e.target.value })} />
-      </div>
       {space.kind === "bathroom" && (
         <div className="ui-field">
           <label>Bathroom Type</label>

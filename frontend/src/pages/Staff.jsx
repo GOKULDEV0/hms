@@ -345,9 +345,8 @@ function AttendanceTab({ employees }) {
   const [selectedDate, setSelectedDate] = useState(today);
   // monthData: { "YYYY-MM-DD": { [employee_id]: { id, status } } }
   const [monthData, setMonthData] = useState({});
-  // draft: { [employee_id]: status } for the currently selectedDate
-  const [draft, setDraft] = useState({});
-  const [dirty, setDirty] = useState(false);
+  // pending: unsaved edits across ANY dates { "YYYY-MM-DD": { [employee_id]: status } }
+  const [pending, setPending] = useState({});
   const [search, setSearch] = useState("");
   const [loadingMonth, setLoadingMonth] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -363,7 +362,7 @@ function AttendanceTab({ employees }) {
         if (!grouped[a.date]) grouped[a.date] = {};
         grouped[a.date][a.employee_id] = { id: a.id, status: a.status };
       });
-      setMonthData(grouped);
+      setMonthData((prev) => ({ ...prev, ...grouped }));
       return grouped;
     } catch (err) {
       setError(errorMessage(err, "Could not load attendance"));
@@ -374,22 +373,26 @@ function AttendanceTab({ employees }) {
   }
 
   useEffect(() => {
-    loadMonth(viewMonth).then((grouped) => {
-      if (!grouped) return;
-      if (selectedDate.startsWith(viewMonth)) {
-        const saved = grouped[selectedDate] || {};
-        setDraft(Object.fromEntries(Object.entries(saved).map(([eid, rec]) => [Number(eid), rec.status])));
-        setDirty(false);
-      }
-    });
+    loadMonth(viewMonth);
   }, [viewMonth]);
+
+  // Combined effective statuses for any date (saved overlaid with unsaved pending edits)
+  function effectiveDayMap(iso) {
+    const out = {};
+    const saved = monthData[iso] || {};
+    for (const [eid, rec] of Object.entries(saved)) {
+      out[Number(eid)] = rec.status;
+    }
+    const edits = pending[iso] || {};
+    for (const [eid, st] of Object.entries(edits)) {
+      out[Number(eid)] = st;
+    }
+    return out;
+  }
 
   function selectDay(iso) {
     setSelectedDate(iso);
     setError("");
-    const saved = monthData[iso] || {};
-    setDraft(Object.fromEntries(Object.entries(saved).map(([eid, rec]) => [Number(eid), rec.status])));
-    setDirty(false);
   }
 
   function shiftMonth(delta) {
@@ -404,15 +407,15 @@ function AttendanceTab({ employees }) {
     const curMonth = today.slice(0, 7);
     if (viewMonth !== curMonth) {
       setViewMonth(curMonth);
-      setSelectedDate(today);
-    } else {
-      selectDay(today);
     }
+    selectDay(today);
   }
 
   function setStatus(employeeId, status) {
-    setDraft((prev) => ({ ...prev, [employeeId]: status }));
-    setDirty(true);
+    setPending((prev) => ({
+      ...prev,
+      [selectedDate]: { ...(prev[selectedDate] || {}), [employeeId]: status },
+    }));
   }
 
   async function clearEmployeeAttendance(employeeId) {
@@ -431,45 +434,76 @@ function AttendanceTab({ employees }) {
         return;
       }
     }
-    setDraft((prev) => {
+    setPending((prev) => {
+      if (!prev[selectedDate]) return prev;
+      const dayEdits = { ...prev[selectedDate] };
+      delete dayEdits[employeeId];
       const next = { ...prev };
-      delete next[employeeId];
+      if (Object.keys(dayEdits).length === 0) delete next[selectedDate];
+      else next[selectedDate] = dayEdits;
       return next;
     });
   }
 
   function markAll(status) {
-    setDraft(Object.fromEntries(employees.map((e) => [e.id, status])));
-    setDirty(true);
+    const edits = Object.fromEntries(employees.map((e) => [e.id, status]));
+    setPending((prev) => ({
+      ...prev,
+      [selectedDate]: { ...(prev[selectedDate] || {}), ...edits },
+    }));
+  }
+
+  function discardAll() {
+    setPending({});
+    setError("");
   }
 
   async function saveAttendance() {
     setError("");
-    const entries = Object.entries(draft).map(([employee_id, status]) => ({
-      employee_id: Number(employee_id),
-      status,
-      hours_worked: null,
-    }));
-    if (!entries.length) {
-      setError("Mark at least one employee before saving");
+    const dirtyDates = Object.keys(pending).filter((d) => Object.keys(pending[d] || {}).length > 0);
+    if (dirtyDates.length === 0) {
+      setError("No unsaved changes to save");
       return;
     }
     setSaving(true);
     try {
-      const res = await client.post("/api/staff/attendance", { date: selectedDate, entries });
+      const results = await Promise.all(
+        dirtyDates.map(async (iso) => {
+          const entries = Object.entries(pending[iso]).map(([employee_id, status]) => ({
+            employee_id: Number(employee_id),
+            status,
+            hours_worked: null,
+          }));
+          const res = await client.post("/api/staff/attendance", { date: iso, entries });
+          return { iso, saved: res.data };
+        })
+      );
       setMonthData((prev) => {
-        const dayMap = { ...(prev[selectedDate] || {}) };
-        res.data.forEach((a) => { dayMap[a.employee_id] = { id: a.id, status: a.status }; });
-        return { ...prev, [selectedDate]: dayMap };
+        const next = { ...prev };
+        for (const { iso, saved } of results) {
+          const dayMap = { ...(next[iso] || {}) };
+          saved.forEach((a) => { dayMap[a.employee_id] = { id: a.id, status: a.status }; });
+          next[iso] = dayMap;
+        }
+        return next;
       });
-      setDirty(false);
-      toastSuccess(`Attendance saved for ${selectedDate}`);
+      setPending({});
+      toastSuccess(
+        dirtyDates.length === 1
+          ? `Attendance saved for ${dirtyDates[0]}`
+          : `Saved attendance for ${dirtyDates.length} days`
+      );
     } catch (err) {
       setError(errorMessage(err, "Could not save attendance"));
     } finally {
       setSaving(false);
     }
   }
+
+  const dirtyDatesList = Object.keys(pending).filter((d) => Object.keys(pending[d] || {}).length > 0);
+  const dirtyDaysCount = dirtyDatesList.length;
+  const draft = effectiveDayMap(selectedDate);
+  const dayIsDirty = dirtyDatesList.includes(selectedDate);
 
   const [calYear, calMon] = viewMonth.split("-").map(Number);
   const monthLabel = useMemo(
@@ -534,21 +568,26 @@ function AttendanceTab({ employees }) {
             {calendarCells.map((day, idx) => {
               if (!day) return <div key={`blank-${idx}`} className="att-cal-blank" />;
               const iso = `${viewMonth}-${String(day).padStart(2, "0")}`;
-              const dayRecords = Object.values(monthData[iso] || {});
-              const cP = dayRecords.filter((r) => r.status === "present").length;
-              const cA = dayRecords.filter((r) => r.status === "absent").length;
-              const cH = dayRecords.filter((r) => r.status === "half_day").length;
-              const cO = dayRecords.filter((r) => r.status === "off").length;
+              const dayStatuses = Object.values(effectiveDayMap(iso));
+              const cP = dayStatuses.filter((s) => s === "present").length;
+              const cA = dayStatuses.filter((s) => s === "absent").length;
+              const cH = dayStatuses.filter((s) => s === "half_day").length;
+              const cO = dayStatuses.filter((s) => s === "off").length;
               const isToday = iso === today;
               const isSelected = iso === selectedDate;
+              const isDirty = dirtyDatesList.includes(iso);
               return (
                 <button
                   key={iso}
                   type="button"
-                  className={`att-cal-cell${isToday ? " is-today" : ""}${isSelected ? " is-selected" : ""}`}
+                  title={isDirty ? "Unsaved changes on this date" : undefined}
+                  className={`att-cal-cell${isToday ? " is-today" : ""}${isDirty ? " is-dirty" : ""}${isSelected ? " is-selected" : ""}`}
                   onClick={() => selectDay(iso)}
                 >
-                  <span className="att-cal-daynum">{day}</span>
+                  <span style={{ display: "flex", width: "100%", justifyContent: "space-between", alignItems: "center" }}>
+                    <span className="att-cal-daynum">{day}</span>
+                    {isDirty && <span className="att-cal-dirty-dot" aria-label="Unsaved" />}
+                  </span>
                   <div className="att-cal-badges">
                     {cP > 0 && <span className="att-mini-badge present">{cP}P</span>}
                     {cA > 0 && <span className="att-mini-badge absent">{cA}A</span>}
@@ -571,8 +610,8 @@ function AttendanceTab({ employees }) {
               <div>
                 <h3 className="att-day-title">{selectedDateLabel}</h3>
                 <div className="muted" style={{ fontSize: 12 }}>
-                  {dirty
-                    ? "Unsaved changes — click Save to apply."
+                  {dirtyDaysCount > 0
+                    ? `${dirtyDaysCount} day${dirtyDaysCount > 1 ? "s" : ""} with unsaved changes${dayIsDirty ? " (including this date)" : ""} — click Save to apply all.`
                     : savedCount > 0
                       ? `${savedCount} saved for this date`
                       : "Nothing saved yet for this date."}
@@ -587,8 +626,18 @@ function AttendanceTab({ employees }) {
                 >
                   All Present
                 </button>
-                <button type="button" className="ui-btn-sm" disabled={saving} onClick={saveAttendance}>
-                  {saving ? "Saving…" : "Save"}
+                {dirtyDaysCount > 0 && (
+                  <button
+                    type="button"
+                    className="ui-btn-sm ui-btn-ghost"
+                    disabled={saving}
+                    onClick={discardAll}
+                  >
+                    Discard
+                  </button>
+                )}
+                <button type="button" className="ui-btn-sm" disabled={saving || dirtyDaysCount === 0} onClick={saveAttendance}>
+                  {saving ? "Saving…" : dirtyDaysCount > 1 ? `Save All (${dirtyDaysCount} days)` : "Save"}
                 </button>
               </div>
             </div>
