@@ -187,8 +187,6 @@ export default function Houses() {
   const [newHouse, setNewHouse] = useState(emptyHouse());
   const [editHouse, setEditHouse] = useState(null); // { id, name, building, floor, address, notes }
   const [editHouseError, setEditHouseError] = useState("");
-  const [pendingSpaces, setPendingSpaces] = useState([]);
-  const [draftSpace, setDraftSpace] = useState(emptySpace());
   const [draftError, setDraftError] = useState("");
 
   const [spaceModal, setSpaceModal] = useState(null); // { mode: "add"|"edit", house, spaceId?, form }
@@ -214,14 +212,6 @@ export default function Houses() {
   const buildingOptions = [...new Set(houses.map((h) => h.building).filter(Boolean))];
   const roomTypeOptions = [...new Set([...ROOM_TYPE_PRESETS, ...houses.flatMap((h) => h.spaces.map((s) => s.room_type)).filter(Boolean)])];
 
-  function addDraft() {
-    const err = validateSpace(draftSpace);
-    if (err) return setDraftError(err);
-    setDraftError("");
-    setPendingSpaces((prev) => [...prev, { ...draftSpace, _tempId: `${Date.now()}-${Math.random()}` }]);
-    setDraftSpace(emptySpace());
-  }
-
   async function createHouse(e) {
     e.preventDefault();
     setError("");
@@ -233,12 +223,10 @@ export default function Houses() {
         floor: newHouse.floor.trim() || null,
         address: newHouse.address.trim() || null,
         notes: (newHouse.notes || "").trim() || null,
-        spaces: pendingSpaces.map(({ _tempId, ...s }) => toSpacePayload(s)),
+        spaces: [],
       });
       setShowAddHouse(false);
       setNewHouse(emptyHouse());
-      setPendingSpaces([]);
-      setDraftSpace(emptySpace());
       setDraftError("");
       toastSuccess("Property created");
       await loadHouses();
@@ -388,7 +376,9 @@ export default function Houses() {
               <tbody>
                 {visibleHouses.map((house) => {
                   const isOpen = expanded === house.id;
-                  const rooms = house.spaces.filter((s) => !isAttachedBath(s));
+                  // Attached bathrooms are listed as their own entry, right after the room they belong to.
+                  const topLevel = house.spaces.filter((s) => !isAttachedBath(s));
+                  const rooms = topLevel.flatMap((s) => [s, ...house.spaces.filter((b) => isAttachedBath(b) && s.kind === "room" && s.parent_space_id === b.id)]);
                   const roomCount = house.spaces.filter((s) => s.kind === "room").length;
                   return (
                     <Fragment key={house.id}>
@@ -455,8 +445,8 @@ export default function Houses() {
                                   <tbody>
                                     {rooms.map((s) => (
                                       <tr key={s.id}>
-                                        <td style={{ fontWeight: 600 }}>{s.name}</td>
-                                        <td>{s.kind === "room" ? (s.room_type || "Room") : s.kind}</td>
+                                        <td style={{ fontWeight: isAttachedBath(s) ? 500 : 600, paddingLeft: isAttachedBath(s) ? 28 : undefined }}>{isAttachedBath(s) ? "↳ " : ""}{s.name}</td>
+                                        <td>{s.kind === "room" ? (s.room_type || "Room") : isAttachedBath(s) ? "Bathroom (attached)" : s.kind}</td>
                                         <td>
                                           {s.kind === "room" ? (
                                             <span className="status-badge status-clean">
@@ -466,7 +456,7 @@ export default function Houses() {
                                         </td>
                                         <td className="muted" style={{ fontSize: 12.5 }}>{servicesOf(s).join(" · ") || "—"}</td>
                                         <td className="actions">
-                                          {canWrite && (
+                                          {canWrite && !isAttachedBath(s) && (
                                             <div className="ui-row-actions">
                                               <button
                                                 type="button"
@@ -526,7 +516,7 @@ export default function Houses() {
           <>
             <button type="button" className="ui-btn-ghost" onClick={() => setShowAddHouse(false)}>Cancel</button>
             <button type="submit" form="add-house-form">
-              Create House{pendingSpaces.length ? ` (${pendingSpaces.length} spaces)` : ""}
+              Create House
             </button>
           </>
         }
@@ -552,28 +542,6 @@ export default function Houses() {
             </div>
           </div>
 
-          <div className="inline-panel" style={{ padding: 14, display: "flex", flexDirection: "column", gap: 12 }}>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <strong style={{ fontSize: 13 }}>Pre-add Rooms / Spaces</strong>
-              <span className="muted" style={{ fontSize: 12 }}>{pendingSpaces.length} queued</span>
-            </div>
-            {pendingSpaces.length > 0 && (
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-                {pendingSpaces.map((s) => (
-                  <span key={s._tempId} className="status-badge status-active" style={{ padding: "5px 10px" }}>
-                    {s.name} ({s.kind})
-                    <button type="button" className="link-btn danger" style={{ padding: "0 0 0 4px" }} onClick={() => setPendingSpaces((p) => p.filter((x) => x._tempId !== s._tempId))}>×</button>
-                  </span>
-                ))}
-              </div>
-            )}
-            <SpaceFields space={draftSpace} setSpace={setDraftSpace} roomTypeOptions={roomTypeOptions} bathOptions={commonBathOptions(pendingSpaces)} />
-            <div>
-              <button type="button" className="ui-btn-sm ui-btn-ghost" onClick={addDraft}>
-                <Plus size={14} /> Add space to queue
-              </button>
-            </div>
-          </div>
         </form>
       </Modal>
 
