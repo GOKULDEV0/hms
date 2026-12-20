@@ -28,7 +28,6 @@ function nightsBetween(a, b) {
 
 export default function RoomCalendar() {
   const [houses, setHouses] = useState([]);
-  const [houseId, setHouseId] = useState(null);
   const [bookings, setBookings] = useState([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -60,7 +59,6 @@ export default function RoomCalendar() {
       try {
         const res = await client.get("/api/houses");
         setHouses(res.data);
-        if (res.data.length) setHouseId(res.data[0].id);
       } catch (err) {
         setError(errorMessage(err, "Could not load properties"));
       }
@@ -69,10 +67,14 @@ export default function RoomCalendar() {
     })();
   }, [loadBookings]);
 
-  const house = houses.find((h) => h.id === houseId);
+  // Every bookable room of every house, tagged with its house.
   const rooms = useMemo(
-    () => (house?.spaces || []).filter((s) => s.kind === "room" && s.is_bookable),
-    [house]
+    () => houses.flatMap((h) =>
+      (h.spaces || [])
+        .filter((sp) => sp.kind === "room" && sp.is_bookable)
+        .map((sp) => ({ ...sp, house_id: h.id, house_name: h.name }))
+    ),
+    [houses]
   );
 
   // Active bookings (booked / checked in) that block nights.
@@ -95,7 +97,7 @@ export default function RoomCalendar() {
   );
 
   function openRoom(r) {
-    setRoom(r.kind === "house" ? r : { ...r, house_id: houseId });
+    setRoom(r);
     setCheckIn("");
     setCheckOut("");
     const t = new Date();
@@ -172,17 +174,6 @@ export default function RoomCalendar() {
             <button type="button" className={mode === "house" ? "" : "ui-btn-ghost"} onClick={() => { setMode("house"); closePanel(); }}>
               <Building2 size={14} /> By House
             </button>
-            {mode === "room" && <span style={{ width: 1, alignSelf: "stretch", background: "var(--border)", margin: "0 6px" }} />}
-            {mode === "room" && houses.map((h) => (
-              <button
-                key={h.id}
-                type="button"
-                className={h.id === houseId ? "" : "ui-btn-ghost"}
-                onClick={() => { setHouseId(h.id); closePanel(); }}
-              >
-                {h.name}
-              </button>
-            ))}
           </div>
           <div className="rc-legend">
             <div style={{ width: 170 }}>
@@ -228,7 +219,7 @@ export default function RoomCalendar() {
           ) : (
             <div className="rc-grid">
               {rooms.map((r) => {
-                const bookedOn = !!blockerOn({ id: r.id, house_id: houseId }, viewDate);
+                const bookedOn = !!blockerOn(r, viewDate);
                 return (
                   <button
                     key={r.id}
@@ -238,7 +229,7 @@ export default function RoomCalendar() {
                   >
                     <BedDouble size={20} />
                     <strong>{r.name}</strong>
-                    <span className="muted">{[r.room_type, r.floor].filter(Boolean).join(" · ") || "Room"}</span>
+                    <span className="muted">{[r.house_name, r.room_type, r.floor].filter(Boolean).join(" · ")}</span>
                     <span className={`rc-tag ${bookedOn ? "rc-booked" : "rc-avail"}`}>
                       {bookedOn ? "Booked" : "Available"} · {fmt(viewDate)}
                     </span>
@@ -255,7 +246,7 @@ export default function RoomCalendar() {
           <div className="rc-panel-head">
             <div>
               <h3 style={{ margin: 0 }}>{room.name}</h3>
-              <span className="muted">{room.isHouse ? "Whole house" : house?.name}</span>
+              <span className="muted">{room.isHouse ? "Whole house" : room.house_name}</span>
             </div>
             <button type="button" className="ui-btn-ghost" onClick={closePanel} aria-label="Close"><X size={16} /></button>
           </div>
