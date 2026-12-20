@@ -34,8 +34,9 @@ def _room_ids_for_booking(db: Session, booking: models.Booking, house_room_ids: 
 
 
 @router.get("/dashboard", response_model=schemas.DashboardSummary)
-def dashboard_summary(db: Session = Depends(get_db), _=Depends(_OPS_REPORT_ROLES)):
+def dashboard_summary(db: Session = Depends(get_db), current_user: models.User = Depends(_OPS_REPORT_ROLES)):
     today = hotel_today()
+    can_see_finance = current_user.role in (models.UserRole.admin, models.UserRole.manager)
 
     checkins_today = db.query(models.Booking).filter(
         models.Booking.check_in_date == today,
@@ -187,21 +188,21 @@ def dashboard_summary(db: Session = Depends(get_db), _=Depends(_OPS_REPORT_ROLES
         checkouts_today=checkouts_today,
         occupied_rooms=len(occupied),
         total_rooms=total_rooms,
-        pending_dues_total=round(pending_dues_total, 2),
+        pending_dues_total=round(pending_dues_total, 2) if can_see_finance else None,
         low_stock_count=low_stock_count,
         pending_housekeeping=pending_housekeeping,
         pending_maintenance=pending_maintenance,
         open_restaurant_orders=open_restaurant_orders,
-        revenue_today=round(revenue_today, 2),
-        revenue_month=round(revenue_month, 2),
+        revenue_today=round(revenue_today, 2) if can_see_finance else None,
+        revenue_month=round(revenue_month, 2) if can_see_finance else None,
         attendance_today=attendance_today,
-        payroll_pending_month=round(payroll_pending_month, 2),
+        payroll_pending_month=round(payroll_pending_month, 2) if can_see_finance else None,
         total_guests=total_guests,
         new_guests_month=new_guests_month,
         active_companies=active_companies,
-        company_revenue_month=round(company_revenue_month, 2),
+        company_revenue_month=round(company_revenue_month, 2) if can_see_finance else None,
         assets_warranty_expiring=len(assets_expiring),
-        needs_attention=needs_attention,
+        needs_attention=needs_attention if can_see_finance else [n for n in needs_attention if n.category != "overdue_bill"],
     )
 
 
@@ -373,6 +374,9 @@ def revenue_report(
 
 @router.get("/payroll", response_model=schemas.PayrollReport)
 def payroll_report(month: str, db: Session = Depends(get_db), _=Depends(_FINANCE_REPORT_ROLES)):
+    import re
+    if not month or not re.match(r"^\d{4}-\d{2}$", month):
+        raise HTTPException(status_code=400, detail="month must be in YYYY-MM format")
     try:
         year, mon = map(int, month.split("-"))
         start = date(year, mon, 1)
@@ -380,14 +384,18 @@ def payroll_report(month: str, db: Session = Depends(get_db), _=Depends(_FINANCE
     except ValueError:
         raise HTTPException(status_code=400, detail="month must be in YYYY-MM format")
 
+    setting = db.query(models.AppSetting).order_by(models.AppSetting.id.asc()).first()
+    workday_hours = (setting.workday_hours if setting and setting.workday_hours else 8.0)
+
     employees = db.query(models.Employee).order_by(models.Employee.full_name).all()
     result = []
     total_paid = 0.0
     for emp in employees:
-        paid = db.query(func.coalesce(func.sum(models.SalaryPayment.amount), 0)).filter(
+        payments = db.query(models.SalaryPayment).filter(
             models.SalaryPayment.employee_id == emp.id,
             models.SalaryPayment.month == month,
-        ).scalar()
+        ).all()
+        paid = sum((p.amount or 0) + (p.advance_deducted or 0) for p in payments)
         attendance = db.query(models.Attendance).filter(
             models.Attendance.employee_id == emp.id,
             models.Attendance.date >= start,
@@ -401,7 +409,7 @@ def payroll_report(month: str, db: Session = Depends(get_db), _=Depends(_FINANCE
 
         days_in_month = (end - start).days
         per_day = (emp.salary or 0) / days_in_month if days_in_month else 0
-        worked_units = present + half_day * 0.5 + (hours_total / 8.0)
+        worked_units = present + half_day * 0.5 + (hours_total / workday_hours)
         calculated_amount = round(per_day * worked_units, 2)
 
         result.append(schemas.EmployeePayroll(
@@ -430,6 +438,8 @@ def inventory_report(
     db: Session = Depends(get_db),
     _=Depends(_OPS_REPORT_ROLES),
 ):
+    if from_date and to_date and to_date < from_date:
+        raise HTTPException(status_code=400, detail="to_date must be on or after from_date")
     items = db.query(models.InventoryItem).order_by(models.InventoryItem.name).all()
     low_stock = [_item_to_out(db, i) for i in items]
     low_stock = [i for i in low_stock if i.low_stock]

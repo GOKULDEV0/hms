@@ -9,11 +9,13 @@ import {
   Trash2,
 } from "lucide-react";
 import client from "../api/client";
+import { useAuth } from "../context/AuthContext";
 import CustomDropdown from "../components/CustomDropdown";
 import PageTitle from "../components/PageTitle";
 import Modal from "../components/Modal";
 import ConfirmDialog from "../components/ConfirmDialog";
 import EmptyState from "../components/EmptyState";
+import { toastSuccess } from "../components/ErrorToast";
 import { errorMessage } from "../utils/errors";
 
 const KIND_OPTIONS = [
@@ -36,11 +38,11 @@ function bathroomLabel(type) {
 }
 
 function emptySpace() {
-  return { kind: "room", name: "", room_type: "", bathroom_type: "none", bathroom_name: "", service_types: [] };
+  return { kind: "room", name: "", floor: "", room_type: "", bathroom_type: "none", bathroom_name: "", amenities: "", is_bookable: true, service_types: [] };
 }
 
 function emptyHouse() {
-  return { name: "", building: "", floor: "", address: "" };
+  return { name: "", building: "", floor: "", address: "", notes: "" };
 }
 
 function isAttachedBath(s) {
@@ -60,21 +62,31 @@ function toSpacePayload(s) {
   return {
     kind: s.kind,
     name: s.name.trim(),
+    floor: (s.floor || "").trim() || null,
     room_type: isRoom && s.room_type ? s.room_type : null,
     bathroom_type: isRoom ? s.bathroom_type : "none",
     bathroom_name: isRoom && s.bathroom_type !== "none" ? s.bathroom_name.trim() : null,
-    is_bookable: isRoom,
+    amenities: (s.amenities || "").trim() || null,
+    is_bookable: isRoom ? Boolean(s.is_bookable ?? true) : false,
     service_types: isRoom ? s.service_types : [],
   };
 }
 
 function toSpaceUpdate(s) {
-  if (s.kind !== "room") return { name: s.name.trim() };
+  if (s.kind === "bathroom") {
+    return { name: s.name.trim(), floor: (s.floor || "").trim() || null, bathroom_type: s.bathroom_type || "common", amenities: (s.amenities || "").trim() || null };
+  }
+  if (s.kind !== "room") {
+    return { name: s.name.trim(), floor: (s.floor || "").trim() || null, amenities: (s.amenities || "").trim() || null };
+  }
   return {
     name: s.name.trim(),
+    floor: (s.floor || "").trim() || null,
     room_type: s.room_type || null,
     bathroom_type: s.bathroom_type,
     bathroom_name: s.bathroom_type === "none" ? null : s.bathroom_name.trim(),
+    amenities: (s.amenities || "").trim() || null,
+    is_bookable: Boolean(s.is_bookable ?? true),
     service_types: s.service_types,
   };
 }
@@ -107,10 +119,20 @@ function SpaceFields({ space, setSpace, roomTypeOptions, bathOptions, mode = "ad
           <CustomDropdown value={space.kind} options={KIND_OPTIONS} allowCustom={false} onChange={(v) => setSpace({ ...space, kind: v })} />
         </div>
       )}
-      <div className={`ui-field${mode === "edit" ? " span-2" : ""}`}>
+      <div className="ui-field">
         <label>Name *</label>
         <input placeholder="e.g. Room 101" value={space.name} onChange={(e) => setSpace({ ...space, name: e.target.value })} />
       </div>
+      <div className="ui-field">
+        <label>Floor</label>
+        <input placeholder="e.g. 1" value={space.floor || ""} onChange={(e) => setSpace({ ...space, floor: e.target.value })} />
+      </div>
+      {space.kind === "bathroom" && (
+        <div className="ui-field">
+          <label>Bathroom Type</label>
+          <CustomDropdown value={space.bathroom_type} options={BATHROOM_OPTIONS.filter((o) => o.value !== "none")} allowCustom={false} onChange={(v) => setSpace({ ...space, bathroom_type: v })} />
+        </div>
+      )}
       {isRoom && (
         <>
           <div className="ui-field">
@@ -134,8 +156,18 @@ function SpaceFields({ space, setSpace, roomTypeOptions, bathOptions, mode = "ad
             </div>
           )}
           <div className="ui-field span-2">
+            <label>Amenities</label>
+            <input placeholder="e.g. AC, TV, WiFi, Geyser" value={space.amenities || ""} onChange={(e) => setSpace({ ...space, amenities: e.target.value })} />
+          </div>
+          <div className="ui-field span-2">
             <label>Recurring Services</label>
             <CustomDropdown multi allowCustom={false} placeholder="Pick services for this room" value={space.service_types} options={SERVICE_OPTIONS} onChange={(v) => setSpace({ ...space, service_types: v })} />
+          </div>
+          <div className="ui-field span-2">
+            <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
+              <input type="checkbox" checked={Boolean(space.is_bookable ?? true)} onChange={(e) => setSpace({ ...space, is_bookable: e.target.checked })} style={{ width: "auto" }} />
+              Available for guest bookings
+            </label>
           </div>
         </>
       )}
@@ -144,6 +176,8 @@ function SpaceFields({ space, setSpace, roomTypeOptions, bathOptions, mode = "ad
 }
 
 export default function Houses() {
+  const { user } = useAuth();
+  const canWrite = ["admin", "manager"].includes(user?.role);
   const [houses, setHouses] = useState([]);
   const [search, setSearch] = useState("");
   const [expanded, setExpanded] = useState(null);
@@ -151,6 +185,8 @@ export default function Houses() {
 
   const [showAddHouse, setShowAddHouse] = useState(false);
   const [newHouse, setNewHouse] = useState(emptyHouse());
+  const [editHouse, setEditHouse] = useState(null); // { id, name, building, floor, address, notes }
+  const [editHouseError, setEditHouseError] = useState("");
   const [pendingSpaces, setPendingSpaces] = useState([]);
   const [draftSpace, setDraftSpace] = useState(emptySpace());
   const [draftError, setDraftError] = useState("");
@@ -158,7 +194,7 @@ export default function Houses() {
   const [spaceModal, setSpaceModal] = useState(null); // { mode: "add"|"edit", house, spaceId?, form }
   const [spaceError, setSpaceError] = useState("");
 
-  const [confirmState, setConfirmState] = useState(null); // { kind: "house"|"houseForce"|"space", id, name, msg }
+  const [confirmState, setConfirmState] = useState(null); // { kind: "house"|"houseForce"|"space"|"spaceForce", id, name, msg }
   const [busy, setBusy] = useState(false);
 
   async function loadHouses() {
@@ -196,6 +232,7 @@ export default function Houses() {
         building: newHouse.building.trim() || null,
         floor: newHouse.floor.trim() || null,
         address: newHouse.address.trim() || null,
+        notes: (newHouse.notes || "").trim() || null,
         spaces: pendingSpaces.map(({ _tempId, ...s }) => toSpacePayload(s)),
       });
       setShowAddHouse(false);
@@ -203,10 +240,32 @@ export default function Houses() {
       setPendingSpaces([]);
       setDraftSpace(emptySpace());
       setDraftError("");
+      toastSuccess("Property created");
       await loadHouses();
       setExpanded(res.data.id);
     } catch (err) {
       setDraftError(errorMessage(err, "Could not create property"));
+    }
+  }
+
+  async function saveEditHouse(e) {
+    e.preventDefault();
+    if (!editHouse) return;
+    if (!editHouse.name.trim()) return setEditHouseError("Enter a property name");
+    setEditHouseError("");
+    try {
+      await client.put(`/api/houses/${editHouse.id}`, {
+        name: editHouse.name.trim(),
+        building: (editHouse.building || "").trim() || null,
+        floor: (editHouse.floor || "").trim() || null,
+        address: (editHouse.address || "").trim() || null,
+        notes: (editHouse.notes || "").trim() || null,
+      });
+      setEditHouse(null);
+      toastSuccess("Property updated");
+      await loadHouses();
+    } catch (err) {
+      setEditHouseError(errorMessage(err, "Could not update property"));
     }
   }
 
@@ -237,16 +296,24 @@ export default function Houses() {
       if (confirmState.kind === "space") {
         await client.delete(`/api/houses/spaces/${confirmState.id}`);
         setConfirmState(null);
+        toastSuccess("Space removed");
+        await loadHouses();
+      } else if (confirmState.kind === "spaceForce") {
+        await client.delete(`/api/houses/spaces/${confirmState.id}?force=true`);
+        setConfirmState(null);
+        toastSuccess("Space removed");
         await loadHouses();
       } else if (confirmState.kind === "houseForce") {
         await client.delete(`/api/houses/${confirmState.id}?force=true`);
         if (expanded === confirmState.id) setExpanded(null);
         setConfirmState(null);
+        toastSuccess("Property deleted");
         await loadHouses();
       } else {
         await client.delete(`/api/houses/${confirmState.id}`);
         if (expanded === confirmState.id) setExpanded(null);
         setConfirmState(null);
+        toastSuccess("Property deleted");
         await loadHouses();
       }
     } catch (err) {
@@ -257,6 +324,13 @@ export default function Houses() {
           id: confirmState.id,
           name: confirmState.name,
           msg: `${detail} Delete "${confirmState.name}" anyway along with its booking history?`,
+        });
+      } else if (confirmState.kind === "space" && err.response?.status === 400 && detail) {
+        setConfirmState({
+          kind: "spaceForce",
+          id: confirmState.id,
+          name: confirmState.name,
+          msg: `${detail} Remove "${confirmState.name}" anyway?`,
         });
       } else {
         setConfirmState(null);
@@ -270,9 +344,11 @@ export default function Houses() {
   return (
     <div>
       <PageTitle title="Houses & Rooms">
-        <button type="button" onClick={() => { setDraftError(""); setShowAddHouse(true); }}>
-          <Plus size={15} /> Add House
-        </button>
+        {canWrite && (
+          <button type="button" onClick={() => { setDraftError(""); setShowAddHouse(true); }}>
+            <Plus size={15} /> Add House
+          </button>
+        )}
       </PageTitle>
 
       {error && <div className="error-box">{error}</div>}
@@ -323,21 +399,42 @@ export default function Houses() {
                         <td className="num" style={{ fontWeight: 700 }}>{roomCount}</td>
                         <td className="actions">
                           <div className="ui-row-actions" onClick={(e) => e.stopPropagation()}>
-                            <button
-                              type="button"
-                              className="ui-btn-sm ui-btn-ghost"
-                              onClick={() => { setSpaceError(""); setSpaceModal({ mode: "add", house, form: emptySpace() }); }}
-                            >
-                              <Plus size={13} /> Add Room
-                            </button>
-                            <button
-                              type="button"
-                              className="ui-btn-sm ui-btn-ghost"
-                              style={{ color: "var(--danger-solid)" }}
-                              onClick={() => setConfirmState({ kind: "house", id: house.id, name: house.name, msg: `Delete "${house.name}" and all its rooms? This cannot be undone.` })}
-                            >
-                              <Trash2 size={13} />
-                            </button>
+                            {canWrite && (
+                              <>
+                                <button
+                                  type="button"
+                                  className="ui-btn-sm ui-btn-ghost"
+                                  onClick={() => {
+                                    setEditHouseError("");
+                                    setEditHouse({
+                                      id: house.id,
+                                      name: house.name || "",
+                                      building: house.building || "",
+                                      floor: house.floor || "",
+                                      address: house.address || "",
+                                      notes: house.notes || "",
+                                    });
+                                  }}
+                                >
+                                  <Pencil size={13} /> Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  className="ui-btn-sm ui-btn-ghost"
+                                  onClick={() => { setSpaceError(""); setSpaceModal({ mode: "add", house, form: emptySpace() }); }}
+                                >
+                                  <Plus size={13} /> Add Room
+                                </button>
+                                <button
+                                  type="button"
+                                  className="ui-btn-sm ui-btn-ghost"
+                                  style={{ color: "var(--danger-solid)" }}
+                                  onClick={() => setConfirmState({ kind: "house", id: house.id, name: house.name, msg: `Delete "${house.name}" and all its rooms? This cannot be undone.` })}
+                                >
+                                  <Trash2 size={13} />
+                                </button>
+                              </>
+                            )}
                             <button type="button" className="icon-btn" style={{ width: 30, height: 30 }} onClick={() => setExpanded(isOpen ? null : house.id)} aria-label="Toggle rooms">
                               {isOpen ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
                             </button>
@@ -369,34 +466,38 @@ export default function Houses() {
                                         </td>
                                         <td className="muted" style={{ fontSize: 12.5 }}>{servicesOf(s).join(" · ") || "—"}</td>
                                         <td className="actions">
-                                          <div className="ui-row-actions">
-                                            <button
-                                              type="button"
-                                              className="ui-btn-sm ui-btn-ghost"
-                                              onClick={() => {
-                                                setSpaceError("");
-                                                setSpaceModal({
-                                                  mode: "edit", house, spaceId: s.id,
-                                                  form: {
-                                                    kind: s.kind, name: s.name, room_type: s.room_type || "",
-                                                    bathroom_type: s.bathroom_type || "none",
-                                                    bathroom_name: bathNameOf(house, s),
-                                                    service_types: servicesOf(s),
-                                                  },
-                                                });
-                                              }}
-                                            >
-                                              <Pencil size={13} /> Edit
-                                            </button>
-                                            <button
-                                              type="button"
-                                              className="ui-btn-sm ui-btn-ghost"
-                                              style={{ color: "var(--danger-solid)" }}
-                                              onClick={() => setConfirmState({ kind: "space", id: s.id, name: s.name, msg: `Remove "${s.name}" from ${house.name}?` })}
-                                            >
-                                              <Trash2 size={13} />
-                                            </button>
-                                          </div>
+                                          {canWrite && (
+                                            <div className="ui-row-actions">
+                                              <button
+                                                type="button"
+                                                className="ui-btn-sm ui-btn-ghost"
+                                                onClick={() => {
+                                                  setSpaceError("");
+                                                  setSpaceModal({
+                                                    mode: "edit", house, spaceId: s.id,
+                                                    form: {
+                                                      kind: s.kind, name: s.name, floor: s.floor || "", room_type: s.room_type || "",
+                                                      bathroom_type: s.bathroom_type || "none",
+                                                      bathroom_name: bathNameOf(house, s),
+                                                      amenities: s.amenities || "",
+                                                      is_bookable: s.is_bookable ?? true,
+                                                      service_types: servicesOf(s),
+                                                    },
+                                                  });
+                                                }}
+                                              >
+                                                <Pencil size={13} /> Edit
+                                              </button>
+                                              <button
+                                                type="button"
+                                                className="ui-btn-sm ui-btn-ghost"
+                                                style={{ color: "var(--danger-solid)" }}
+                                                onClick={() => setConfirmState({ kind: "space", id: s.id, name: s.name, msg: `Remove "${s.name}" from ${house.name}?` })}
+                                              >
+                                                <Trash2 size={13} />
+                                              </button>
+                                            </div>
+                                          )}
                                         </td>
                                       </tr>
                                     ))}
@@ -501,11 +602,51 @@ export default function Houses() {
         )}
       </Modal>
 
+      <Modal
+        open={Boolean(editHouse)}
+        onClose={() => setEditHouse(null)}
+        title={`Edit Property — ${editHouse?.name || ""}`}
+        footer={
+          <>
+            <button type="button" className="ui-btn-ghost" onClick={() => setEditHouse(null)}>Cancel</button>
+            <button type="submit" form="edit-house-form">Save Changes</button>
+          </>
+        }
+      >
+        {editHouse && (
+          <form id="edit-house-form" onSubmit={saveEditHouse} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+            {editHouseError && <div className="error-box">{editHouseError}</div>}
+            <div className="ui-form-grid cols-3">
+              <div className="ui-field">
+                <label>Building</label>
+                <CustomDropdown placeholder="Select or add" value={editHouse.building} options={buildingOptions} onChange={(v) => setEditHouse({ ...editHouse, building: v })} />
+              </div>
+              <div className="ui-field">
+                <label>House Name *</label>
+                <input value={editHouse.name} onChange={(e) => setEditHouse({ ...editHouse, name: e.target.value })} />
+              </div>
+              <div className="ui-field">
+                <label>Floor</label>
+                <input value={editHouse.floor} onChange={(e) => setEditHouse({ ...editHouse, floor: e.target.value })} />
+              </div>
+              <div className="ui-field span-3">
+                <label>Address / Location</label>
+                <textarea rows={2} value={editHouse.address} onChange={(e) => setEditHouse({ ...editHouse, address: e.target.value })} style={{ minHeight: 54 }} />
+              </div>
+              <div className="ui-field span-3">
+                <label>Notes</label>
+                <textarea rows={2} value={editHouse.notes} onChange={(e) => setEditHouse({ ...editHouse, notes: e.target.value })} style={{ minHeight: 54 }} />
+              </div>
+            </div>
+          </form>
+        )}
+      </Modal>
+
       <ConfirmDialog
         open={Boolean(confirmState)}
-        title={confirmState?.kind === "space" ? "Remove Space" : "Delete Property"}
+        title={confirmState?.kind?.startsWith("space") ? "Remove Space" : "Delete Property"}
         message={confirmState?.msg}
-        confirmLabel={confirmState?.kind === "houseForce" ? "Delete Everything" : "Delete"}
+        confirmLabel={confirmState?.kind?.endsWith("Force") ? "Delete Everything" : "Delete"}
         danger
         busy={busy}
         onConfirm={handleConfirm}

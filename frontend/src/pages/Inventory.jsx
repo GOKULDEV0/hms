@@ -1,9 +1,13 @@
 import { Fragment, useEffect, useState } from "react";
+import { Pencil, Trash2 } from "lucide-react";
 import client from "../api/client";
+import { useAuth } from "../context/AuthContext";
 import PageTitle from "../components/PageTitle";
 import CustomDropdown from "../components/CustomDropdown";
 import StatusBadge from "../components/StatusBadge";
-import useEscapeKey from "../hooks/useEscapeKey";
+import Modal from "../components/Modal";
+import ConfirmDialog from "../components/ConfirmDialog";
+import { toastError, toastSuccess } from "../components/ErrorToast";
 import { money } from "../utils/format";
 import { errorMessage } from "../utils/errors";
 
@@ -33,26 +37,34 @@ const TXN_TYPE_OPTIONS = [
   { value: "consumption", label: "Consumption (stock out)" },
 ];
 
-const EMPTY_PRODUCT = { name: "", unit: "", min_threshold: "" };
+const EMPTY_PRODUCT = { name: "", unit: "", min_threshold: "", is_active: true };
 const EMPTY_TXN = {
   item_id: "",
   txn_type: "purchase",
   qty: "",
   cost: "",
   space_id: "",
+  vendor_name: "",
+  reference: "",
   note: "",
   new_product: { ...EMPTY_PRODUCT },
 };
 
 export default function Inventory() {
+  const { user } = useAuth();
+  const canManage = ["admin", "manager", "receptionist"].includes(user?.role);
+  const canDelete = ["admin", "manager"].includes(user?.role);
+
   const [view, setView] = useState("inventory");
   const [items, setItems] = useState([]);
   const [houses, setHouses] = useState([]);
   const [transactions, setTransactions] = useState([]);
+  const [pageError, setPageError] = useState("");
   const [error, setError] = useState("");
-  const [modal, setModal] = useState(null); // "product" | "transaction" | null
+  const [modal, setModal] = useState(null); // "product" | "transaction" | "usage" | "editTxn" | null
   const [productForm, setProductForm] = useState({ ...EMPTY_PRODUCT });
   const [editingProductId, setEditingProductId] = useState(null);
+  const [editingTxnId, setEditingTxnId] = useState(null);
   const [usageItem, setUsageItem] = useState(null);
   const [usageForm, setUsageForm] = useState({ qty: "", space_id: "", note: "" });
   const [expandedItemId, setExpandedItemId] = useState(null);
@@ -61,23 +73,20 @@ export default function Inventory() {
   const [txnSearch, setTxnSearch] = useState("");
   const [txnFilter, setTxnFilter] = useState("all");
   const [txnForm, setTxnForm] = useState({ ...EMPTY_TXN, new_product: { ...EMPTY_PRODUCT } });
+  const [deleteTarget, setDeleteTarget] = useState(null); // { kind: "item"|"txn", row }
   const [saving, setSaving] = useState(false);
 
-  useEscapeKey(() => setModal(null), modal !== null);
-
   async function loadItems() {
-    const res = await client.get("/api/inventory/items");
-    setItems(res.data);
+    try { setItems((await client.get("/api/inventory/items")).data); }
+    catch (err) { setPageError(errorMessage(err, "Could not load inventory items")); }
   }
-
   async function loadHouses() {
-    const res = await client.get("/api/houses");
-    setHouses(res.data);
+    try { setHouses((await client.get("/api/houses")).data); }
+    catch (err) { toastError(err, "Could not load houses"); }
   }
-
   async function loadTransactions() {
-    const res = await client.get("/api/inventory/transactions");
-    setTransactions(res.data);
+    try { setTransactions((await client.get("/api/inventory/transactions")).data); }
+    catch (err) { setPageError(errorMessage(err, "Could not load transactions")); }
   }
 
   useEffect(() => { loadItems(); loadHouses(); loadTransactions(); }, []);
@@ -86,41 +95,58 @@ export default function Inventory() {
     setError("");
     setEditingProductId(product ? product.id : null);
     setProductForm(product
-      ? { name: product.name, unit: product.unit || "", min_threshold: String(product.min_threshold ?? "") }
+      ? { name: product.name, unit: product.unit || "", min_threshold: String(product.min_threshold ?? ""), is_active: product.is_active !== false }
       : { ...EMPTY_PRODUCT });
     setModal("product");
   }
 
   function openTransactionModal() {
     setError("");
+    setEditingTxnId(null);
     setTxnForm({ ...EMPTY_TXN, new_product: { ...EMPTY_PRODUCT } });
     setModal("transaction");
+  }
+
+  function openEditTxnModal(t) {
+    setError("");
+    setEditingTxnId(t.id);
+    setTxnForm({
+      item_id: t.txn_type === "expense" ? EXPENSE : String(t.item_id || ""),
+      txn_type: t.txn_type === "expense" ? "purchase" : t.txn_type,
+      qty: t.qty != null ? String(t.qty) : "",
+      cost: t.cost != null ? String(t.cost) : "",
+      space_id: t.space_id ? String(t.space_id) : "",
+      vendor_name: t.vendor_name || "",
+      reference: t.reference || "",
+      note: t.note || "",
+      new_product: { ...EMPTY_PRODUCT },
+    });
+    setModal("editTxn");
   }
 
   async function saveProduct(e) {
     e.preventDefault();
     setError("");
-    if (!productForm.name.trim()) {
-      setError("Enter the product name");
-      return;
-    }
+    if (!productForm.name.trim()) return setError("Enter the product name");
     setSaving(true);
     const body = {
       name: productForm.name.trim(),
       unit: productForm.unit.trim() || null,
       min_threshold: Number(productForm.min_threshold) || 0,
+      is_active: Boolean(productForm.is_active),
     };
     try {
       if (editingProductId) {
         await client.put(`/api/inventory/items/${editingProductId}`, body);
+        toastSuccess("Product updated");
       } else {
         await client.post("/api/inventory/items", body);
+        toastSuccess("Product added");
       }
       setModal(null);
-      loadItems();
-      loadTransactions();
+      await Promise.all([loadItems(), loadTransactions()]);
     } catch (err) {
-      setError(errorMessage(err, "Could not add product"));
+      setError(errorMessage(err, editingProductId ? "Could not update product" : "Could not add product"));
     } finally {
       setSaving(false);
     }
@@ -137,14 +163,8 @@ export default function Inventory() {
     e.preventDefault();
     setError("");
     const qty = Number(usageForm.qty);
-    if (!qty || qty <= 0) {
-      setError("Enter the quantity used");
-      return;
-    }
-    if (qty > usageItem.current_stock) {
-      setError(`Only ${usageItem.current_stock} ${usageItem.unit || "units"} in stock`);
-      return;
-    }
+    if (!qty || qty <= 0) return setError("Enter the quantity used");
+    if (qty > usageItem.current_stock) return setError(`Only ${usageItem.current_stock} ${usageItem.unit || "units"} in stock`);
     setSaving(true);
     try {
       await client.post("/api/inventory/transactions", {
@@ -156,8 +176,8 @@ export default function Inventory() {
       });
       setModal(null);
       setExpandedItemId(usageItem.id);
-      loadItems();
-      loadTransactions();
+      toastSuccess("Usage recorded");
+      await Promise.all([loadItems(), loadTransactions()]);
     } catch (err) {
       setError(errorMessage(err, "Could not record usage"));
     } finally {
@@ -165,8 +185,8 @@ export default function Inventory() {
     }
   }
 
-  function usageHistory(itemId) {
-    return transactions.filter((t) => t.item_id === itemId && t.txn_type === "consumption");
+  function itemHistory(itemId) {
+    return transactions.filter((t) => t.item_id === itemId);
   }
 
   function txnProblem() {
@@ -179,6 +199,12 @@ export default function Inventory() {
     }
     if (isNew && !txnForm.new_product.name.trim()) return "Enter the new product's name";
     if (!txnForm.qty || Number(txnForm.qty) <= 0) return "Enter a quantity greater than zero";
+    if (modal === "transaction" && !isNew && txnForm.txn_type === "consumption") {
+      const target = items.find((i) => String(i.id) === String(txnForm.item_id));
+      if (target && Number(txnForm.qty) > target.current_stock) {
+        return `Only ${target.current_stock} ${target.unit || "units"} available in stock`;
+      }
+    }
     return "";
   }
 
@@ -186,59 +212,89 @@ export default function Inventory() {
     e.preventDefault();
     setError("");
     const problem = txnProblem();
-    if (problem) {
-      setError(problem);
-      return;
-    }
+    if (problem) return setError(problem);
     setSaving(true);
     try {
-      if (txnForm.item_id === EXPENSE) {
+      const isExp = txnForm.item_id === EXPENSE;
+      const isEdit = modal === "editTxn";
+      if (isEdit) {
+        await client.put(`/api/inventory/transactions/${editingTxnId}`, {
+          item_id: isExp ? null : Number(txnForm.item_id),
+          space_id: txnForm.space_id ? Number(txnForm.space_id) : null,
+          txn_type: isExp ? "expense" : txnForm.txn_type,
+          qty: isExp ? null : Number(txnForm.qty),
+          cost: isExp || txnForm.txn_type === "purchase" ? (txnForm.cost !== "" ? Number(txnForm.cost) : null) : null,
+          vendor_name: txnForm.vendor_name.trim() || null,
+          reference: txnForm.reference.trim() || null,
+          note: txnForm.note.trim() || null,
+        });
+        toastSuccess("Transaction updated");
+      } else if (isExp) {
         await client.post("/api/inventory/transactions", {
           item_id: null,
           space_id: txnForm.space_id ? Number(txnForm.space_id) : null,
           txn_type: "expense",
           cost: Number(txnForm.cost),
+          vendor_name: txnForm.vendor_name.trim() || null,
+          reference: txnForm.reference.trim() || null,
           note: txnForm.note.trim(),
         });
-        setModal(null);
-        loadTransactions();
-        return;
-      }
-      let itemId = Number(txnForm.item_id);
-      if (txnForm.item_id === NEW_PRODUCT) {
-        const np = txnForm.new_product;
-        const res = await client.post("/api/inventory/items", {
-          name: np.name.trim(),
-          unit: np.unit.trim() || null,
-          min_threshold: Number(np.min_threshold) || 0,
+        toastSuccess("Expense recorded");
+      } else {
+        let itemId = Number(txnForm.item_id);
+        if (txnForm.item_id === NEW_PRODUCT) {
+          const np = txnForm.new_product;
+          const res = await client.post("/api/inventory/items", {
+            name: np.name.trim(),
+            unit: np.unit.trim() || null,
+            min_threshold: Number(np.min_threshold) || 0,
+          });
+          itemId = res.data.id;
+          setTxnForm((f) => ({ ...f, item_id: String(itemId) }));
+        }
+        await client.post("/api/inventory/transactions", {
+          item_id: itemId,
+          space_id: txnForm.space_id ? Number(txnForm.space_id) : null,
+          txn_type: txnForm.txn_type,
+          qty: Number(txnForm.qty),
+          cost: txnForm.txn_type === "purchase" && txnForm.cost !== "" ? Number(txnForm.cost) : null,
+          vendor_name: txnForm.vendor_name.trim() || null,
+          reference: txnForm.reference.trim() || null,
+          note: txnForm.note.trim() || null,
         });
-        itemId = res.data.id;
-        // Point the form at the saved product so a retry does not create it twice.
-        setTxnForm((f) => ({ ...f, item_id: String(itemId) }));
-        loadItems();
+        toastSuccess("Transaction recorded");
       }
-      await client.post("/api/inventory/transactions", {
-        item_id: itemId,
-        space_id: txnForm.space_id ? Number(txnForm.space_id) : null,
-        txn_type: txnForm.txn_type,
-        qty: Number(txnForm.qty),
-        cost: txnForm.txn_type === "purchase" && txnForm.cost ? Number(txnForm.cost) : null,
-        note: txnForm.note.trim() || null,
-      });
       setModal(null);
-      loadItems();
-      loadTransactions();
+      await Promise.all([loadItems(), loadTransactions()]);
     } catch (err) {
-      setError(errorMessage(err, "Could not record transaction"));
+      setError(errorMessage(err, "Could not save transaction"));
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function performDelete() {
+    if (!deleteTarget) return;
+    try {
+      if (deleteTarget.kind === "item") {
+        const res = await client.delete(`/api/inventory/items/${deleteTarget.row.id}`);
+        toastSuccess(res.data?.archived ? res.data.detail : "Product deleted");
+      } else {
+        await client.delete(`/api/inventory/transactions/${deleteTarget.row.id}`);
+        toastSuccess("Transaction deleted");
+      }
+      setDeleteTarget(null);
+      await Promise.all([loadItems(), loadTransactions()]);
+    } catch (err) {
+      toastError(err, "Delete failed");
+      setDeleteTarget(null);
     }
   }
 
   const allSpaces = houses.flatMap((h) => h.spaces.map((s) => ({ ...s, house_name: h.name })));
   const productOptions = [
     ...items.map((i) => ({ value: String(i.id), label: i.name })),
-    { value: NEW_PRODUCT, label: "+ New product" },
+    ...(modal === "transaction" ? [{ value: NEW_PRODUCT, label: "+ New product" }] : []),
     { value: EXPENSE, label: "No product (general expense)" },
   ];
   const spaceOptions = [
@@ -260,7 +316,8 @@ export default function Inventory() {
   const visibleTransactions = transactions.filter((t) => {
     if (txnFilter !== "all" && t.txn_type !== txnFilter) return false;
     if (!txnQuery) return true;
-    return [t.item_name, t.space_name, t.house_name, t.note, t.txn_type].some((v) => (v || "").toLowerCase().includes(txnQuery));
+    return [t.item_name, t.space_name, t.house_name, t.note, t.txn_type, t.vendor_name, t.reference]
+      .some((v) => (v || "").toLowerCase().includes(txnQuery));
   });
 
   return (
@@ -277,79 +334,92 @@ export default function Inventory() {
         ))}
       </div>
 
+      {pageError && <div className="error-box">{pageError}</div>}
+
       {view === "inventory" && (
         <section className="card">
           <div className="inv-card-head">
             <h3>Products <span className="muted">({items.length})</span></h3>
-            <button type="button" onClick={() => openProductModal()}>+ Add product</button>
+            {canManage && <button type="button" onClick={() => openProductModal()}>+ Add product</button>}
           </div>
           <div className="staff-toolbar">
-            <input className="staff-search" placeholder="Search product or unit..."
-              value={productSearch} onChange={(e) => setProductSearch(e.target.value)} />
-            <CustomDropdown allowCustom={false} value={productFilter}
-              options={PRODUCT_FILTER_OPTIONS} onChange={(v) => setProductFilter(v)} />
+            <input className="staff-search" placeholder="Search product or unit..." value={productSearch} onChange={(e) => setProductSearch(e.target.value)} />
+            <CustomDropdown allowCustom={false} value={productFilter} options={PRODUCT_FILTER_OPTIONS} onChange={(v) => setProductFilter(v)} />
           </div>
           <div className="scroll-card-body">
-          <table className="staff-table">
-            <thead>
-              <tr><th>Name</th><th>Unit</th><th className="num">Current stock</th><th className="num">Threshold</th><th>Status</th><th></th></tr>
-            </thead>
-            <tbody>
-              {visibleItems.map((i) => (
-                <Fragment key={i.id}>
-                  <tr className={i.low_stock ? "low-stock-row" : ""}>
-                    <td>{i.name}</td>
-                    <td>{i.unit || "-"}</td>
-                    <td className="num">{i.current_stock}</td>
-                    <td className="num">{i.min_threshold}</td>
-                    <td>{i.low_stock ? <span className="low-stock-badge">LOW STOCK</span> : <span className="muted">In stock</span>}</td>
-                    <td className="staff-actions">
-                      <button type="button" className="secondary-btn row-btn" onClick={() => openUsage(i)}>Usage</button>
-                      <button type="button" className="secondary-btn row-btn" onClick={() => openProductModal(i)}>Edit</button>
-                      <button type="button"
-                        className={`secondary-btn row-btn${expandedItemId === i.id ? " is-open" : ""}`}
-                        aria-expanded={expandedItemId === i.id} title="Usage history"
-                        onClick={() => setExpandedItemId(expandedItemId === i.id ? null : i.id)}>
-                        {expandedItemId === i.id ? "▴" : "▾"}
-                      </button>
-                    </td>
-                  </tr>
-                  {expandedItemId === i.id && (
-                    <tr className="staff-detail-row">
-                      <td colSpan={6}>
-                        <div className="bill-detail">
-                          <div className="staff-summary"><strong>{i.name}: usage history</strong></div>
-                          <table className="staff-table staff-history">
-                            <thead>
-                              <tr><th>Date &amp; time</th><th>Room / location</th><th className="num">Used</th><th>Note</th></tr>
-                            </thead>
-                            <tbody>
-                              {usageHistory(i.id).map((t) => (
-                                <tr key={t.id}>
-                                  <td>{new Date(t.created_at).toLocaleString()}</td>
-                                  <td>{t.space_name ? `${t.house_name} · ${t.space_name}` : "Common store"}</td>
-                                  <td className="num">{t.qty} {i.unit || ""}</td>
-                                  <td>{t.note || "-"}</td>
-                                </tr>
-                              ))}
-                              {usageHistory(i.id).length === 0 && (
-                                <tr><td colSpan={4} className="muted">No usage recorded for this product yet.</td></tr>
-                              )}
-                            </tbody>
-                          </table>
-                        </div>
+            <table className="staff-table">
+              <thead>
+                <tr><th>Name</th><th>Unit</th><th className="num">Current stock</th><th className="num">Threshold</th><th>Status</th><th></th></tr>
+              </thead>
+              <tbody>
+                {visibleItems.map((i) => (
+                  <Fragment key={i.id}>
+                    <tr className={i.low_stock ? "low-stock-row" : ""} style={i.is_active === false ? { opacity: 0.55 } : undefined}>
+                      <td>{i.name}{i.is_active === false ? " (archived)" : ""}</td>
+                      <td>{i.unit || "-"}</td>
+                      <td className="num">{i.current_stock}</td>
+                      <td className="num">{i.min_threshold}</td>
+                      <td>{i.low_stock ? <span className="low-stock-badge">LOW STOCK</span> : <span className="muted">In stock</span>}</td>
+                      <td className="staff-actions">
+                        {canManage && (
+                          <>
+                            <button type="button" className="secondary-btn row-btn" onClick={() => openUsage(i)}>Usage</button>
+                            <button type="button" className="secondary-btn row-btn" onClick={() => openProductModal(i)}>
+                              <Pencil size={12} /> Edit
+                            </button>
+                          </>
+                        )}
+                        {canDelete && (
+                          <button type="button" className="secondary-btn row-btn" style={{ color: "var(--danger-solid)" }} onClick={() => setDeleteTarget({ kind: "item", row: i })} title="Delete / archive">
+                            <Trash2 size={12} />
+                          </button>
+                        )}
+                        <button type="button"
+                          className={`secondary-btn row-btn${expandedItemId === i.id ? " is-open" : ""}`}
+                          aria-expanded={expandedItemId === i.id} title="Stock history"
+                          onClick={() => setExpandedItemId(expandedItemId === i.id ? null : i.id)}>
+                          {expandedItemId === i.id ? "▴" : "▾"}
+                        </button>
                       </td>
                     </tr>
-                  )}
-                </Fragment>
-              ))}
-              {visibleItems.length === 0 && (
-                <tr><td colSpan={6} className="muted">
-                  {items.length === 0 ? "No products yet. Click “+ Add product” to create one." : "No products match your search or filter."}
-                </td></tr>
-              )}
-            </tbody>
-          </table>
+                    {expandedItemId === i.id && (
+                      <tr className="staff-detail-row">
+                        <td colSpan={6}>
+                          <div className="bill-detail">
+                            <div className="staff-summary"><strong>{i.name}: full stock history</strong></div>
+                            <table className="staff-table staff-history">
+                              <thead>
+                                <tr><th>Date &amp; time</th><th>Type</th><th>Room / location</th><th className="num">Qty</th><th className="num">Cost</th><th>Note</th></tr>
+                              </thead>
+                              <tbody>
+                                {itemHistory(i.id).map((t) => (
+                                  <tr key={t.id}>
+                                    <td>{new Date(t.created_at).toLocaleString()}</td>
+                                    <td><StatusBadge status={t.txn_type} /></td>
+                                    <td>{t.space_name ? `${t.house_name} · ${t.space_name}` : "Common store"}</td>
+                                    <td className="num">{t.txn_type === "purchase" ? `+${t.qty}` : `-${t.qty}`} {i.unit || ""}</td>
+                                    <td className="num">{t.cost != null ? money(t.cost) : "—"}</td>
+                                    <td>{[t.vendor_name, t.reference, t.note].filter(Boolean).join(" · ") || "-"}</td>
+                                  </tr>
+                                ))}
+                                {itemHistory(i.id).length === 0 && (
+                                  <tr><td colSpan={6} className="muted">No stock movements recorded for this product yet.</td></tr>
+                                )}
+                              </tbody>
+                            </table>
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </Fragment>
+                ))}
+                {visibleItems.length === 0 && (
+                  <tr><td colSpan={6} className="muted">
+                    {items.length === 0 ? "No products yet." : "No products match your search or filter."}
+                  </td></tr>
+                )}
+              </tbody>
+            </table>
           </div>
         </section>
       )}
@@ -358,187 +428,202 @@ export default function Inventory() {
         <section className="card">
           <div className="inv-card-head">
             <h3>Transactions <span className="muted">({transactions.length})</span></h3>
-            <button type="button" onClick={openTransactionModal}>+ Record transaction</button>
+            {canManage && <button type="button" onClick={openTransactionModal}>+ Record transaction</button>}
           </div>
           <div className="staff-toolbar">
-            <input className="staff-search" placeholder="Search product, room or note..."
-              value={txnSearch} onChange={(e) => setTxnSearch(e.target.value)} />
-            <CustomDropdown allowCustom={false} value={txnFilter}
-              options={TXN_FILTER_OPTIONS} onChange={(v) => setTxnFilter(v)} />
+            <input className="staff-search" placeholder="Search product, vendor, ref, room or note..." value={txnSearch} onChange={(e) => setTxnSearch(e.target.value)} />
+            <CustomDropdown allowCustom={false} value={txnFilter} options={TXN_FILTER_OPTIONS} onChange={(v) => setTxnFilter(v)} />
           </div>
           <div className="scroll-card-body">
-          <table className="staff-table">
-            <thead>
-              <tr><th>Product</th><th>Type</th><th className="num">Qty</th><th className="num">Cost</th><th>Location</th><th>Note</th><th>Date</th></tr>
-            </thead>
-            <tbody>
-              {visibleTransactions.map((t) => (
-                <tr key={t.id}>
-                  <td>{t.item_name || <span className="muted">General expense</span>}</td>
-                  <td><StatusBadge status={t.txn_type} /></td>
-                  <td className="num">{t.qty ?? "—"}</td>
-                  <td className="num" style={{ fontWeight: 600 }}>{t.cost != null ? money(t.cost) : "—"}</td>
-                  <td>{t.space_name ? `${t.house_name} · ${t.space_name}` : "Common store"}</td>
-                  <td>{t.note || "-"}</td>
-                  <td>{new Date(t.created_at).toLocaleDateString()}</td>
-                </tr>
-              ))}
-              {visibleTransactions.length === 0 && (
-                <tr><td colSpan={7} className="muted">
-                  {transactions.length === 0 ? "No transactions recorded yet." : "No transactions match your search or filter."}
-                </td></tr>
-              )}
-            </tbody>
-          </table>
+            <table className="staff-table">
+              <thead>
+                <tr><th>Product</th><th>Type</th><th className="num">Qty</th><th className="num">Cost</th><th>Location</th><th>Note / Ref</th><th>Date</th>{canManage && <th></th>}</tr>
+              </thead>
+              <tbody>
+                {visibleTransactions.map((t) => (
+                  <tr key={t.id}>
+                    <td>{t.item_name || <span className="muted">General expense</span>}</td>
+                    <td><StatusBadge status={t.txn_type} /></td>
+                    <td className="num">{t.qty ?? "—"}</td>
+                    <td className="num" style={{ fontWeight: 600 }}>{t.cost != null ? money(t.cost) : "—"}</td>
+                    <td>{t.space_name ? `${t.house_name} · ${t.space_name}` : "Common store"}</td>
+                    <td>{[t.vendor_name, t.reference, t.note].filter(Boolean).join(" · ") || "-"}</td>
+                    <td>{new Date(t.created_at).toLocaleDateString()}</td>
+                    {canManage && (
+                      <td className="staff-actions">
+                        <button type="button" className="secondary-btn row-btn" onClick={() => openEditTxnModal(t)} title="Edit">
+                          <Pencil size={12} />
+                        </button>
+                        {canDelete && (
+                          <button type="button" className="secondary-btn row-btn" style={{ color: "var(--danger-solid)" }} onClick={() => setDeleteTarget({ kind: "txn", row: t })} title="Delete">
+                            <Trash2 size={12} />
+                          </button>
+                        )}
+                      </td>
+                    )}
+                  </tr>
+                ))}
+                {visibleTransactions.length === 0 && (
+                  <tr><td colSpan={canManage ? 8 : 7} className="muted">
+                    {transactions.length === 0 ? "No transactions recorded yet." : "No transactions match your search or filter."}
+                  </td></tr>
+                )}
+              </tbody>
+            </table>
           </div>
         </section>
       )}
 
-      {modal === "usage" && usageItem && (
-        <div className="modal-overlay" onClick={() => setModal(null)}>
-          <div className="modal-box form-modal inv-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <h3>Record usage</h3>
-              <div className="modal-header-actions">
-                <button type="button" className="secondary-btn" onClick={() => setModal(null)}>Close</button>
-              </div>
+      <Modal
+        open={modal === "usage" && Boolean(usageItem)}
+        onClose={() => setModal(null)}
+        title="Record Usage"
+        size="sm"
+        footer={
+          <>
+            <button type="button" className="ui-btn-ghost" onClick={() => setModal(null)}>Cancel</button>
+            <button type="submit" form="inv-usage-form" disabled={saving}>Record Usage</button>
+          </>
+        }
+      >
+        {usageItem && (
+          <form id="inv-usage-form" onSubmit={saveUsage} className="ui-form-grid">
+            {error && <div className="error-box full">{error}</div>}
+            <p className="muted full" style={{ margin: 0 }}>{usageItem.name} · {usageItem.current_stock} {usageItem.unit || "units"} in stock</p>
+            <div className="ui-field">
+              <label>Quantity Used ({usageItem.unit || "units"}) *</label>
+              <input type="number" min="0" step="any" value={usageForm.qty} onChange={(e) => setUsageForm({ ...usageForm, qty: e.target.value })} />
             </div>
-            <p className="muted inv-usage-hint">
-              {usageItem.name} · {usageItem.current_stock} {usageItem.unit || "units"} in stock
-            </p>
-            {error && <div className="error-box">{error}</div>}
-            <form className="modal-form" onSubmit={saveUsage}>
-              <label>Quantity used ({usageItem.unit || "units"}) *
-                <input type="number" min="0" step="any" value={usageForm.qty}
-                  onChange={(e) => setUsageForm({ ...usageForm, qty: e.target.value })} />
-              </label>
-              <label>Room / location
-                <CustomDropdown allowCustom={false} placeholder="Common store (no specific room)"
-                  value={usageForm.space_id || null} options={spaceOptions}
-                  onChange={(v) => setUsageForm({ ...usageForm, space_id: v })} />
-              </label>
-              <label className="modal-form-full">Note
-                <input placeholder="Optional" value={usageForm.note}
-                  onChange={(e) => setUsageForm({ ...usageForm, note: e.target.value })} />
-              </label>
-              <div className="modal-form-full modal-actions">
-                <button type="button" className="secondary-btn" onClick={() => setModal(null)}>Cancel</button>
-                <button type="submit" disabled={saving}>Record usage</button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {modal === "product" && (
-        <div className="modal-overlay" onClick={() => setModal(null)}>
-          <div className="modal-box form-modal inv-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <h3>{editingProductId ? "Edit product" : "Add product"}</h3>
-              <div className="modal-header-actions">
-                <button type="button" className="secondary-btn" onClick={() => setModal(null)}>Close</button>
-              </div>
+            <div className="ui-field">
+              <label>Room / Location</label>
+              <CustomDropdown allowCustom={false} placeholder="Common store" value={usageForm.space_id} options={spaceOptions} onChange={(v) => setUsageForm({ ...usageForm, space_id: v || "" })} />
             </div>
-            {error && <div className="error-box">{error}</div>}
-            <form className="modal-form" onSubmit={saveProduct}>
-              <label className="modal-form-full">Product name *
-                <input placeholder="e.g. Bath soap" value={productForm.name}
-                  onChange={(e) => setProductForm({ ...productForm, name: e.target.value })} />
-              </label>
-              <label>Unit
-                <input placeholder="pcs / ltr / kg" value={productForm.unit}
-                  onChange={(e) => setProductForm({ ...productForm, unit: e.target.value })} />
-              </label>
-              <label>Low-stock threshold
-                <input type="number" min="0" value={productForm.min_threshold}
-                  onChange={(e) => setProductForm({ ...productForm, min_threshold: e.target.value })} />
-              </label>
-              <div className="modal-form-full modal-actions">
-                <button type="button" className="secondary-btn" onClick={() => setModal(null)}>Cancel</button>
-                <button type="submit" disabled={saving}>{editingProductId ? "Save changes" : "Add product"}</button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {modal === "transaction" && (
-        <div className="modal-overlay" onClick={() => setModal(null)}>
-          <div className="modal-box form-modal inv-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <h3>Record transaction</h3>
-              <div className="modal-header-actions">
-                <button type="button" className="secondary-btn" onClick={() => setModal(null)}>Close</button>
-              </div>
+            <div className="ui-field span-2">
+              <label>Note</label>
+              <input placeholder="Optional" value={usageForm.note} onChange={(e) => setUsageForm({ ...usageForm, note: e.target.value })} />
             </div>
-            {error && <div className="error-box">{error}</div>}
-            <form className="modal-form" onSubmit={saveTransaction}>
-              <label className="modal-form-full">Product *
-                <CustomDropdown allowCustom={false} placeholder="Select product"
-                  value={txnForm.item_id || null} options={productOptions}
-                  onChange={(v) => setTxnForm({ ...txnForm, item_id: v })} />
-              </label>
+          </form>
+        )}
+      </Modal>
 
-              {isNewProduct && (
-                <>
-                  <label className="modal-form-full">New product name *
-                    <input placeholder="e.g. Bath soap" value={txnForm.new_product.name}
-                      onChange={(e) => setTxnForm({ ...txnForm, new_product: { ...txnForm.new_product, name: e.target.value } })} />
-                  </label>
-                  <label>Unit
-                    <input placeholder="pcs / ltr / kg" value={txnForm.new_product.unit}
-                      onChange={(e) => setTxnForm({ ...txnForm, new_product: { ...txnForm.new_product, unit: e.target.value } })} />
-                  </label>
-                  <label>Low-stock threshold
-                    <input type="number" min="0" value={txnForm.new_product.min_threshold}
-                      onChange={(e) => setTxnForm({ ...txnForm, new_product: { ...txnForm.new_product, min_threshold: e.target.value } })} />
-                  </label>
-                </>
-              )}
-
-              {!isExpense && (
-                <label>Type *
-                  <CustomDropdown allowCustom={false} placeholder="Select type"
-                    value={txnForm.txn_type} options={TXN_TYPE_OPTIONS}
-                    onChange={(v) => setTxnForm({ ...txnForm, txn_type: v })} />
-                </label>
-              )}
-              {!isExpense && (
-                <label>Quantity *
-                  <input type="number" min="0" value={txnForm.qty}
-                    onChange={(e) => setTxnForm({ ...txnForm, qty: e.target.value })} />
-                </label>
-              )}
-              {isExpense && (
-                <label>Amount (₹) *
-                  <input type="number" min="0" step="0.01" value={txnForm.cost}
-                    onChange={(e) => setTxnForm({ ...txnForm, cost: e.target.value })} />
-                </label>
-              )}
-              {!isExpense && txnForm.txn_type === "purchase" && (
-                <label>Cost (₹)
-                  <input type="number" min="0" step="0.01" value={txnForm.cost}
-                    onChange={(e) => setTxnForm({ ...txnForm, cost: e.target.value })} />
-                </label>
-              )}
-              <label>Location
-                <CustomDropdown allowCustom={false} placeholder="Common store (no specific room)"
-                  value={txnForm.space_id || null} options={spaceOptions}
-                  onChange={(v) => setTxnForm({ ...txnForm, space_id: v })} />
-              </label>
-              <label className="modal-form-full">{isExpense ? "Description *" : "Note"}
-                <input placeholder={isExpense ? "What was this expense for?" : "Optional"} value={txnForm.note}
-                  onChange={(e) => setTxnForm({ ...txnForm, note: e.target.value })} />
-              </label>
-
-              <div className="modal-form-full modal-actions">
-                <button type="button" className="secondary-btn" onClick={() => setModal(null)}>Cancel</button>
-                <button type="submit" disabled={saving}>Record</button>
-              </div>
-            </form>
+      <Modal
+        open={modal === "product"}
+        onClose={() => setModal(null)}
+        title={editingProductId ? "Edit Product" : "Add Product"}
+        size="sm"
+        footer={
+          <>
+            <button type="button" className="ui-btn-ghost" onClick={() => setModal(null)}>Cancel</button>
+            <button type="submit" form="inv-prod-form" disabled={saving}>{editingProductId ? "Save Changes" : "Add Product"}</button>
+          </>
+        }
+      >
+        <form id="inv-prod-form" onSubmit={saveProduct} className="ui-form-grid">
+          {error && <div className="error-box full">{error}</div>}
+          <div className="ui-field span-2">
+            <label>Product Name *</label>
+            <input placeholder="e.g. Bath soap" value={productForm.name} onChange={(e) => setProductForm({ ...productForm, name: e.target.value })} />
           </div>
-        </div>
-      )}
+          <div className="ui-field">
+            <label>Unit</label>
+            <input placeholder="pcs / ltr / kg" value={productForm.unit} onChange={(e) => setProductForm({ ...productForm, unit: e.target.value })} />
+          </div>
+          <div className="ui-field">
+            <label>Low-stock Threshold</label>
+            <input type="number" min="0" step="any" value={productForm.min_threshold} onChange={(e) => setProductForm({ ...productForm, min_threshold: e.target.value })} />
+          </div>
+          {editingProductId && (
+            <div className="ui-field span-2">
+              <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
+                <input type="checkbox" checked={productForm.is_active !== false} onChange={(e) => setProductForm({ ...productForm, is_active: e.target.checked })} style={{ width: "auto" }} />
+                Active product
+              </label>
+            </div>
+          )}
+        </form>
+      </Modal>
+
+      <Modal
+        open={modal === "transaction" || modal === "editTxn"}
+        onClose={() => setModal(null)}
+        title={modal === "editTxn" ? "Edit Transaction" : "Record Transaction"}
+        footer={
+          <>
+            <button type="button" className="ui-btn-ghost" onClick={() => setModal(null)}>Cancel</button>
+            <button type="submit" form="inv-txn-form" disabled={saving}>{modal === "editTxn" ? "Save Changes" : "Record"}</button>
+          </>
+        }
+      >
+        <form id="inv-txn-form" onSubmit={saveTransaction} className="ui-form-grid">
+          {error && <div className="error-box full">{error}</div>}
+          <div className="ui-field span-2">
+            <label>Product *</label>
+            <CustomDropdown allowCustom={false} placeholder="Select product" value={txnForm.item_id || null} options={productOptions} onChange={(v) => setTxnForm({ ...txnForm, item_id: v })} />
+          </div>
+          {isNewProduct && (
+            <>
+              <div className="ui-field span-2">
+                <label>New Product Name *</label>
+                <input value={txnForm.new_product.name} onChange={(e) => setTxnForm({ ...txnForm, new_product: { ...txnForm.new_product, name: e.target.value } })} />
+              </div>
+              <div className="ui-field">
+                <label>Unit</label>
+                <input value={txnForm.new_product.unit} onChange={(e) => setTxnForm({ ...txnForm, new_product: { ...txnForm.new_product, unit: e.target.value } })} />
+              </div>
+              <div className="ui-field">
+                <label>Low-stock Threshold</label>
+                <input type="number" min="0" step="any" value={txnForm.new_product.min_threshold} onChange={(e) => setTxnForm({ ...txnForm, new_product: { ...txnForm.new_product, min_threshold: e.target.value } })} />
+              </div>
+            </>
+          )}
+          {!isExpense && (
+            <>
+              <div className="ui-field">
+                <label>Type *</label>
+                <CustomDropdown allowCustom={false} value={txnForm.txn_type} options={TXN_TYPE_OPTIONS} onChange={(v) => setTxnForm({ ...txnForm, txn_type: v })} />
+              </div>
+              <div className="ui-field">
+                <label>Quantity *</label>
+                <input type="number" min="0" step="any" value={txnForm.qty} onChange={(e) => setTxnForm({ ...txnForm, qty: e.target.value })} />
+              </div>
+            </>
+          )}
+          {(isExpense || txnForm.txn_type === "purchase") && (
+            <div className="ui-field">
+              <label>{isExpense ? "Amount (₹) *" : "Cost (₹)"}</label>
+              <input type="number" min="0" step="0.01" value={txnForm.cost} onChange={(e) => setTxnForm({ ...txnForm, cost: e.target.value })} />
+            </div>
+          )}
+          <div className="ui-field">
+            <label>Location</label>
+            <CustomDropdown allowCustom={false} placeholder="Common store" value={txnForm.space_id} options={spaceOptions} onChange={(v) => setTxnForm({ ...txnForm, space_id: v || "" })} />
+          </div>
+          <div className="ui-field">
+            <label>Vendor (optional)</label>
+            <input value={txnForm.vendor_name} onChange={(e) => setTxnForm({ ...txnForm, vendor_name: e.target.value })} />
+          </div>
+          <div className="ui-field">
+            <label>Invoice / Ref (optional)</label>
+            <input value={txnForm.reference} onChange={(e) => setTxnForm({ ...txnForm, reference: e.target.value })} />
+          </div>
+          <div className="ui-field span-2">
+            <label>{isExpense ? "Description *" : "Note"}</label>
+            <input placeholder={isExpense ? "What was this expense for?" : "Optional"} value={txnForm.note} onChange={(e) => setTxnForm({ ...txnForm, note: e.target.value })} />
+          </div>
+        </form>
+      </Modal>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title={deleteTarget?.kind === "item" ? "Delete / Archive Product" : "Delete Transaction"}
+        message={deleteTarget?.kind === "item"
+          ? `Delete "${deleteTarget.row.name}"? Products with transaction history will be archived instead.`
+          : `Delete this ${deleteTarget?.row?.txn_type} transaction? Stock will be recalculated.`}
+        confirmLabel="Delete"
+        danger
+        onConfirm={performDelete}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </div>
   );
 }

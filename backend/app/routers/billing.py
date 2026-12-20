@@ -25,7 +25,7 @@ def _get_bill_for_booking(db: Session, booking_id: int, lock: bool = False) -> m
 
 
 @router.get("", response_model=list[schemas.BillSummaryOut])
-def list_bills(status: str | None = None, db: Session = Depends(get_db), _=Depends(_BILLING_ROLES)):
+def list_bills(status: models.BillStatus | None = None, db: Session = Depends(get_db), _=Depends(_BILLING_ROLES)):
     query = db.query(models.Bill)
     if status:
         query = query.filter(models.Bill.status == status)
@@ -34,7 +34,7 @@ def list_bills(status: str | None = None, db: Session = Depends(get_db), _=Depen
     result = []
     for bill in bills:
         booking = bill.booking
-        if status in ("due", "partial") and booking.status == models.BookingStatus.cancelled and not bill.is_group_bill:
+        if status in (models.BillStatus.due, models.BillStatus.partial) and booking.status == models.BookingStatus.cancelled and not bill.is_group_bill:
             continue
         result.append(schemas.BillSummaryOut(
             bill_id=bill.id,
@@ -84,6 +84,8 @@ def room_service_orders(booking_id: int, db: Session = Depends(get_db), _=Depend
 @router.put("/booking/{booking_id}", response_model=schemas.BillOut)
 def update_bill(booking_id: int, payload: schemas.BillUpdate, db: Session = Depends(get_db), _=Depends(_BILLING_ROLES)):
     bill = _get_bill_for_booking(db, booking_id, lock=True)
+    if bill.booking.status == models.BookingStatus.cancelled and not bill.is_group_bill:
+        raise HTTPException(status_code=400, detail="Cannot edit the bill of a cancelled booking")
     data = payload.model_dump(exclude_unset=True)
     if "billed_to" in data:
         if data["billed_to"] is None:
@@ -122,6 +124,8 @@ def update_bill(booking_id: int, payload: schemas.BillUpdate, db: Session = Depe
 @router.post("/booking/{booking_id}/payments", response_model=schemas.BillOut)
 def add_payment(booking_id: int, payload: schemas.PaymentCreate, db: Session = Depends(get_db), _=Depends(_BILLING_ROLES)):
     bill = _get_bill_for_booking(db, booking_id, lock=True)
+    if bill.booking.status == models.BookingStatus.cancelled and not bill.is_group_bill:
+        raise HTTPException(status_code=400, detail="Cannot add a payment to a cancelled booking")
     if payload.amount <= 0:
         raise HTTPException(status_code=400, detail="Payment amount must be greater than zero")
     recompute_bill(db, bill, bill.booking, refresh_room_charges=False)
@@ -130,16 +134,72 @@ def add_payment(booking_id: int, payload: schemas.PaymentCreate, db: Session = D
     if payload.amount > bill.balance_due + 0.01:
         raise HTTPException(
             status_code=400,
-            detail=f"Payment exceeds balance due (₹{bill.balance_due:.2f})",
+            detail=f"Payment exceeds balance due ({bill.balance_due:.2f})",
         )
     payment = models.Payment(
         bill_id=bill.id,
         amount=round(payload.amount, 2),
         mode=payload.mode,
         reference=payload.reference,
-        paid_at=hotel_now(),
+        notes=(payload.notes or "").strip() or None,
+        paid_at=payload.paid_at or hotel_now(),
     )
     db.add(payment)
+    db.flush()
+    db.refresh(bill)
+    recompute_bill(db, bill, bill.booking, refresh_room_charges=False)
+    db.commit()
+    db.refresh(bill)
+    return bill
+
+
+@router.put("/payments/{payment_id}", response_model=schemas.BillOut)
+def update_payment(
+    payment_id: int,
+    payload: schemas.PaymentUpdate,
+    db: Session = Depends(get_db),
+    _=Depends(require_roles("admin", "manager")),
+):
+    payment = db.query(models.Payment).filter(models.Payment.id == payment_id).first()
+    if not payment:
+        raise HTTPException(status_code=404, detail="Payment not found")
+    bill = db.query(models.Bill).filter(models.Bill.id == payment.bill_id).with_for_update().first()
+    fields = payload.model_fields_set
+    if "amount" in fields:
+        if payload.amount is None or payload.amount <= 0:
+            raise HTTPException(status_code=400, detail="Payment amount must be greater than zero")
+        other_paid = (bill.advance_paid or 0) + sum(p.amount for p in bill.payments if p.id != payment.id)
+        max_allowed = round((bill.total_amount or 0) - other_paid, 2)
+        if payload.amount > max_allowed + 0.01:
+            raise HTTPException(status_code=400, detail=f"Payment exceeds remaining balance ({max_allowed:.2f})")
+        payment.amount = round(payload.amount, 2)
+    if "mode" in fields and payload.mode is not None:
+        payment.mode = payload.mode
+    if "reference" in fields:
+        payment.reference = (payload.reference or "").strip() or None
+    if "notes" in fields:
+        payment.notes = (payload.notes or "").strip() or None
+    if "paid_at" in fields and payload.paid_at is not None:
+        payment.paid_at = payload.paid_at
+    db.flush()
+    db.refresh(bill)
+    recompute_bill(db, bill, bill.booking, refresh_room_charges=False)
+    db.commit()
+    db.refresh(bill)
+    return bill
+
+
+@router.delete("/payments/{payment_id}", response_model=schemas.BillOut)
+def delete_payment(
+    payment_id: int,
+    db: Session = Depends(get_db),
+    _=Depends(require_roles("admin", "manager")),
+):
+    payment = db.query(models.Payment).filter(models.Payment.id == payment_id).first()
+    if not payment:
+        raise HTTPException(status_code=404, detail="Payment not found")
+    bill = db.query(models.Bill).filter(models.Bill.id == payment.bill_id).with_for_update().first()
+    db.delete(payment)
     db.flush()
     db.refresh(bill)
     recompute_bill(db, bill, bill.booking, refresh_room_charges=False)

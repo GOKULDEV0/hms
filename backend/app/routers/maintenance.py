@@ -27,6 +27,9 @@ def _request_to_out(req: models.MaintenanceRequest) -> schemas.MaintenanceReques
         assigned_to=req.assigned_to,
         assigned_name=req.employee.full_name if req.assigned_to and req.employee else None,
         vendor_name=req.vendor_name,
+        priority=req.priority or "normal",
+        repair_cost=req.repair_cost,
+        resolution_notes=req.resolution_notes,
         created_at=req.created_at,
         resolved_at=req.resolved_at,
     )
@@ -35,7 +38,7 @@ def _request_to_out(req: models.MaintenanceRequest) -> schemas.MaintenanceReques
 @router.get("/requests", response_model=list[schemas.MaintenanceRequestOut])
 def list_requests(
     house_id: int | None = None,
-    status: str | None = None,
+    status: models.MaintenanceStatus | None = None,
     db: Session = Depends(get_db),
     _=Depends(get_current_user),
 ):
@@ -53,11 +56,12 @@ def create_request(payload: schemas.MaintenanceRequestCreate, db: Session = Depe
     space = db.query(models.Space).filter(models.Space.id == payload.space_id).first()
     if not space:
         raise HTTPException(status_code=404, detail="Room/space not found")
-    asset = db.query(models.Asset).filter(models.Asset.id == payload.asset_id).first()
-    if not asset:
-        raise HTTPException(status_code=404, detail="Asset not found")
-    if asset.space_id != payload.space_id:
-        raise HTTPException(status_code=400, detail="Asset does not belong to the selected room/space")
+    if payload.asset_id is not None:
+        asset = db.query(models.Asset).filter(models.Asset.id == payload.asset_id).first()
+        if not asset:
+            raise HTTPException(status_code=404, detail="Asset not found")
+        if asset.space_id != payload.space_id:
+            raise HTTPException(status_code=400, detail="Asset does not belong to the selected room/space")
     _check_employee(db, payload.assigned_to)
     if not (payload.issue or "").strip():
         raise HTTPException(status_code=400, detail="Issue description is required")
@@ -66,7 +70,8 @@ def create_request(payload: schemas.MaintenanceRequestCreate, db: Session = Depe
         asset_id=payload.asset_id,
         issue=payload.issue.strip(),
         assigned_to=payload.assigned_to,
-        vendor_name=payload.vendor_name,
+        vendor_name=(payload.vendor_name or "").strip() or None,
+        priority=payload.priority or "normal",
         created_at=hotel_now(),
     )
     db.add(req)
@@ -81,12 +86,39 @@ def update_request(request_id: int, payload: schemas.MaintenanceRequestUpdate, d
     if not req:
         raise HTTPException(status_code=404, detail="Maintenance request not found")
 
-    if "assigned_to" in payload.model_fields_set:
+    fields = payload.model_fields_set
+    if "space_id" in fields and payload.space_id is not None:
+        space = db.query(models.Space).filter(models.Space.id == payload.space_id).first()
+        if not space:
+            raise HTTPException(status_code=404, detail="Room/space not found")
+        req.space_id = payload.space_id
+    if "asset_id" in fields:
+        if payload.asset_id is not None:
+            asset = db.query(models.Asset).filter(models.Asset.id == payload.asset_id).first()
+            if not asset:
+                raise HTTPException(status_code=404, detail="Asset not found")
+            if asset.space_id != req.space_id:
+                raise HTTPException(status_code=400, detail="Asset does not belong to the selected room/space")
+        req.asset_id = payload.asset_id
+    if "issue" in fields:
+        issue = (payload.issue or "").strip()
+        if not issue:
+            raise HTTPException(status_code=400, detail="Issue description cannot be blank")
+        req.issue = issue
+    if "assigned_to" in fields:
         _check_employee(db, payload.assigned_to)
         req.assigned_to = payload.assigned_to
-    if "vendor_name" in payload.model_fields_set:
-        req.vendor_name = payload.vendor_name
-    if payload.status is not None:
+    if "vendor_name" in fields:
+        req.vendor_name = (payload.vendor_name or "").strip() or None
+    if "priority" in fields and payload.priority is not None:
+        req.priority = payload.priority
+    if "repair_cost" in fields:
+        if payload.repair_cost is not None and payload.repair_cost < 0:
+            raise HTTPException(status_code=400, detail="Repair cost cannot be negative")
+        req.repair_cost = payload.repair_cost
+    if "resolution_notes" in fields:
+        req.resolution_notes = (payload.resolution_notes or "").strip() or None
+    if "status" in fields and payload.status is not None:
         req.status = payload.status
         if payload.status == models.MaintenanceStatus.resolved:
             req.resolved_at = hotel_now()
@@ -96,6 +128,16 @@ def update_request(request_id: int, payload: schemas.MaintenanceRequestUpdate, d
     db.commit()
     db.refresh(req)
     return _request_to_out(req)
+
+
+@router.delete("/requests/{request_id}")
+def delete_request(request_id: int, db: Session = Depends(get_db), _=Depends(get_current_user)):
+    req = db.query(models.MaintenanceRequest).filter(models.MaintenanceRequest.id == request_id).first()
+    if not req:
+        raise HTTPException(status_code=404, detail="Maintenance request not found")
+    db.delete(req)
+    db.commit()
+    return {"ok": True}
 
 
 # ---------- Assets ----------
@@ -114,6 +156,7 @@ def _asset_to_out(asset: models.Asset) -> schemas.AssetOut:
         warranty_number=asset.warranty_number,
         serial_number=asset.serial_number,
         notes=asset.notes,
+        is_active=True if asset.is_active is None else asset.is_active,
     )
 
 
@@ -169,3 +212,18 @@ def create_asset(payload: schemas.AssetCreate, db: Session = Depends(get_db), _=
     db.commit()
     db.refresh(asset)
     return _asset_to_out(asset)
+
+
+@router.delete("/assets/{asset_id}")
+def delete_asset(asset_id: int, db: Session = Depends(get_db), _=Depends(get_current_user)):
+    asset = db.query(models.Asset).filter(models.Asset.id == asset_id).first()
+    if not asset:
+        raise HTTPException(status_code=404, detail="Asset not found")
+    req_count = db.query(models.MaintenanceRequest).filter(models.MaintenanceRequest.asset_id == asset_id).count()
+    if req_count > 0:
+        asset.is_active = False
+        db.commit()
+        return {"ok": True, "archived": True, "detail": f"Asset has {req_count} issue(s) on record and was retired instead."}
+    db.delete(asset)
+    db.commit()
+    return {"ok": True, "archived": False}

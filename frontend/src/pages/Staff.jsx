@@ -1,10 +1,13 @@
 import { Fragment, useEffect, useState } from "react";
+import { Pencil, Trash2, X } from "lucide-react";
 import client from "../api/client";
-import useEscapeKey from "../hooks/useEscapeKey";
 import StatusBadge from "../components/StatusBadge";
 import CustomDropdown from "../components/CustomDropdown";
 import CalendarPicker from "../components/CalendarPicker";
 import PageTitle from "../components/PageTitle";
+import Modal from "../components/Modal";
+import ConfirmDialog from "../components/ConfirmDialog";
+import { toastError, toastSuccess } from "../components/ErrorToast";
 import { money, escapeHtml } from "../utils/format";
 import { errorMessage } from "../utils/errors";
 
@@ -30,21 +33,13 @@ const PERIOD_OPTIONS = [
   { value: "range", label: "Date range" },
 ];
 
-const EMPTY_EMP_FORM = { full_name: "", role: "", phone: "", salary: "", joining_date: "" };
+const EMPTY_EMP_FORM = { full_name: "", role: "", phone: "", salary: "", joining_date: "", is_active: true };
 
-// Local-date helpers (toISOString would shift the date near midnight in IST).
 function isoOf(d) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
-
-function todayStr() {
-  return isoOf(new Date());
-}
-
-function currentMonthStr() {
-  return todayStr().slice(0, 7);
-}
-
+function todayStr() { return isoOf(new Date()); }
+function currentMonthStr() { return todayStr().slice(0, 7); }
 function initials(name) {
   return (name || "?").split(" ").filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("");
 }
@@ -59,9 +54,13 @@ const TABS = [
 export default function Staff() {
   const [tab, setTab] = useState("employees");
   const [employees, setEmployees] = useState([]);
+  const [settings, setSettings] = useState(null);
   const [error, setError] = useState("");
 
-  useEffect(() => { loadEmployees(); }, []);
+  useEffect(() => {
+    loadEmployees();
+    client.get("/api/settings").then((r) => setSettings(r.data)).catch(() => {});
+  }, []);
 
   async function loadEmployees() {
     try {
@@ -87,8 +86,8 @@ export default function Staff() {
       {error && <div className="error-box">{error}</div>}
 
       {tab === "employees" && <EmployeesTab employees={employees} reload={loadEmployees} />}
-      {tab === "attendance" && <AttendanceTab employees={employees} />}
-      {tab === "payroll" && <PayrollTab employees={employees} />}
+      {tab === "attendance" && <AttendanceTab employees={employees.filter((e) => e.is_active !== false)} />}
+      {tab === "payroll" && <PayrollTab employees={employees} settings={settings} />}
       {tab === "worklog" && <WorkLogTab employees={employees} />}
     </div>
   );
@@ -98,16 +97,16 @@ export default function Staff() {
 
 function EmployeesTab({ employees, reload }) {
   const [modalOpen, setModalOpen] = useState(false);
-  useEscapeKey(() => setModalOpen(false), modalOpen);
   const [editingId, setEditingId] = useState(null);
   const [form, setForm] = useState(EMPTY_EMP_FORM);
+  const [deleteTarget, setDeleteTarget] = useState(null);
   const [search, setSearch] = useState("");
   const [roleFilter, setRoleFilter] = useState("all");
   const [error, setError] = useState("");
 
   const roles = [...new Set(employees.map((e) => e.role).filter(Boolean))].sort();
   const roleOptions = [{ value: "all", label: "All roles" }, ...roles.map((r) => ({ value: r, label: r }))];
-  const monthlyTotal = employees.reduce((sum, e) => sum + (e.salary || 0), 0);
+  const monthlyTotal = employees.filter((e) => e.is_active !== false).reduce((sum, e) => sum + (e.salary || 0), 0);
 
   function openAdd() {
     setEditingId(null);
@@ -124,6 +123,7 @@ function EmployeesTab({ employees, reload }) {
       phone: e.phone || "",
       salary: e.salary ?? "",
       joining_date: e.joining_date || "",
+      is_active: e.is_active !== false,
     });
     setError("");
     setModalOpen(true);
@@ -142,17 +142,33 @@ function EmployeesTab({ employees, reload }) {
       role: form.role.trim(),
       salary: form.salary === "" ? null : Number(form.salary),
       joining_date: form.joining_date || null,
+      is_active: Boolean(form.is_active),
     };
     try {
       if (editingId) {
         await client.put(`/api/employees/${editingId}`, payload);
+        toastSuccess("Employee updated");
       } else {
         await client.post("/api/employees", payload);
+        toastSuccess("Employee added");
       }
       setModalOpen(false);
-      reload();
+      await reload();
     } catch (err) {
       setError(errorMessage(err, "Could not save employee"));
+    }
+  }
+
+  async function confirmDeleteEmployee() {
+    if (!deleteTarget) return;
+    try {
+      const res = await client.delete(`/api/employees/${deleteTarget.id}`);
+      toastSuccess(res.data?.archived ? res.data.detail : "Employee deleted");
+      setDeleteTarget(null);
+      await reload();
+    } catch (err) {
+      toastError(err, "Could not delete employee");
+      setDeleteTarget(null);
     }
   }
 
@@ -166,14 +182,13 @@ function EmployeesTab({ employees, reload }) {
   return (
     <div>
       <div className="stat-grid staff-stats">
-        <div className="stat-tile"><div className="stat-value">{employees.length}</div><div className="stat-label">Employees</div></div>
+        <div className="stat-tile"><div className="stat-value">{employees.filter((e) => e.is_active !== false).length}</div><div className="stat-label">Active employees</div></div>
         <div className="stat-tile"><div className="stat-value">{roles.length}</div><div className="stat-label">Roles</div></div>
         <div className="stat-tile"><div className="stat-value">{money(monthlyTotal)}</div><div className="stat-label">Monthly salary total</div></div>
       </div>
 
       <div className="staff-toolbar">
-        <input className="staff-search" placeholder="Search name, role or phone..."
-          value={search} onChange={(e) => setSearch(e.target.value)} />
+        <input className="staff-search" placeholder="Search name, role or phone..." value={search} onChange={(e) => setSearch(e.target.value)} />
         <CustomDropdown value={roleFilter} allowCustom={false} options={roleOptions} onChange={setRoleFilter} />
         <button type="button" onClick={openAdd}>+ Add employee</button>
       </div>
@@ -182,11 +197,11 @@ function EmployeesTab({ employees, reload }) {
         <div className="scroll-card-body">
           <table className="staff-table">
             <thead>
-              <tr><th>Name</th><th>Role</th><th>Phone</th><th className="num">Monthly salary</th><th>Joined</th><th></th></tr>
+              <tr><th>Name</th><th>Role</th><th>Phone</th><th className="num">Monthly salary</th><th>Joined</th><th>Status</th><th></th></tr>
             </thead>
             <tbody>
               {filtered.map((e) => (
-                <tr key={e.id}>
+                <tr key={e.id} style={e.is_active === false ? { opacity: 0.55 } : undefined}>
                   <td>
                     <div className="staff-name">
                       <span className="staff-avatar">{initials(e.full_name)}</span>
@@ -197,13 +212,19 @@ function EmployeesTab({ employees, reload }) {
                   <td>{e.phone || "-"}</td>
                   <td className="num">{e.salary != null ? money(e.salary) : "-"}</td>
                   <td>{e.joining_date || "-"}</td>
+                  <td><StatusBadge status={e.is_active === false ? "inactive" : "active"} /></td>
                   <td className="staff-actions">
-                    <button type="button" className="secondary-btn row-btn" onClick={() => openEdit(e)}>Edit</button>
+                    <button type="button" className="secondary-btn row-btn" onClick={() => openEdit(e)}>
+                      <Pencil size={12} /> Edit
+                    </button>
+                    <button type="button" className="secondary-btn row-btn" style={{ color: "var(--danger-solid)" }} onClick={() => setDeleteTarget(e)} title="Delete / deactivate">
+                      <Trash2 size={12} />
+                    </button>
                   </td>
                 </tr>
               ))}
               {filtered.length === 0 && (
-                <tr><td colSpan={6} className="muted">
+                <tr><td colSpan={7} className="muted">
                   {employees.length === 0 ? "No employees added yet." : "No employees match your search."}
                 </td></tr>
               )}
@@ -212,46 +233,60 @@ function EmployeesTab({ employees, reload }) {
         </div>
       </section>
 
-      {modalOpen && (
-        <div className="modal-overlay" onClick={() => setModalOpen(false)}>
-          <div className="modal-box form-modal staff-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <h3>{editingId ? "Edit employee" : "Add employee"}</h3>
-              <div className="modal-header-actions">
-                <button type="button" className="secondary-btn" onClick={() => setModalOpen(false)}>Close</button>
-              </div>
-            </div>
-            {error && <div className="error-box">{error}</div>}
-            <form className="modal-form" onSubmit={save}>
-              <label>Full name *
-                <input value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} />
-              </label>
-              <label>Role *
-                <input placeholder="e.g. receptionist" list="staff-role-options" value={form.role}
-                  onChange={(e) => setForm({ ...form, role: e.target.value })} />
-                <datalist id="staff-role-options">
-                  {roles.map((r) => <option key={r} value={r} />)}
-                </datalist>
-              </label>
-              <label>Phone
-                <input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
-              </label>
-              <label>Monthly salary (₹)
-                <input type="number" min="0" step="0.01" value={form.salary}
-                  onChange={(e) => setForm({ ...form, salary: e.target.value })} />
-              </label>
-              <label className="modal-form-full">Joining date
-                <CalendarPicker placeholder="Pick a date" value={form.joining_date}
-                  onChange={(v) => setForm({ ...form, joining_date: v })} />
-              </label>
-              <div className="modal-form-full modal-actions">
-                <button type="button" className="secondary-btn" onClick={() => setModalOpen(false)}>Cancel</button>
-                <button type="submit">{editingId ? "Save changes" : "Add employee"}</button>
-              </div>
-            </form>
+      <Modal
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        title={editingId ? "Edit Employee" : "Add Employee"}
+        footer={
+          <>
+            <button type="button" className="ui-btn-ghost" onClick={() => setModalOpen(false)}>Cancel</button>
+            <button type="submit" form="emp-modal-form">{editingId ? "Save Changes" : "Add Employee"}</button>
+          </>
+        }
+      >
+        <form id="emp-modal-form" onSubmit={save} className="ui-form-grid">
+          {error && <div className="error-box full">{error}</div>}
+          <div className="ui-field">
+            <label>Full Name *</label>
+            <input value={form.full_name} onChange={(e) => setForm({ ...form, full_name: e.target.value })} />
           </div>
-        </div>
-      )}
+          <div className="ui-field">
+            <label>Role *</label>
+            <input placeholder="e.g. receptionist" list="staff-role-options" value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })} />
+            <datalist id="staff-role-options">{roles.map((r) => <option key={r} value={r} />)}</datalist>
+          </div>
+          <div className="ui-field">
+            <label>Phone</label>
+            <input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
+          </div>
+          <div className="ui-field">
+            <label>Monthly Salary (₹)</label>
+            <input type="number" min="0" step="0.01" value={form.salary} onChange={(e) => setForm({ ...form, salary: e.target.value })} />
+          </div>
+          <div className="ui-field span-2">
+            <label>Joining Date</label>
+            <CalendarPicker placeholder="Pick a date" value={form.joining_date} onChange={(v) => setForm({ ...form, joining_date: v })} />
+          </div>
+          {editingId && (
+            <div className="ui-field span-2">
+              <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
+                <input type="checkbox" checked={form.is_active !== false} onChange={(e) => setForm({ ...form, is_active: e.target.checked })} style={{ width: "auto" }} />
+                Active employee
+              </label>
+            </div>
+          )}
+        </form>
+      </Modal>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Delete / Deactivate Employee"
+        message={`Delete "${deleteTarget?.full_name}"? Employees with attendance or payroll history will be deactivated instead.`}
+        confirmLabel="Delete"
+        danger
+        onConfirm={confirmDeleteEmployee}
+        onCancel={() => setDeleteTarget(null)}
+      />
     </div>
   );
 }
@@ -260,24 +295,30 @@ function EmployeesTab({ employees, reload }) {
 
 function AttendanceTab({ employees }) {
   const [attDate, setAttDate] = useState(todayStr());
-  const [attendance, setAttendance] = useState({}); // employee_id -> status
-  const [hours, setHours] = useState({}); // employee_id -> hours
+  const [attendance, setAttendance] = useState({});
+  const [attIds, setAttIds] = useState({}); // employee_id -> saved attendance record id
+  const [hours, setHours] = useState({});
   const [savedCount, setSavedCount] = useState(0);
   const [search, setSearch] = useState("");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
   async function loadAttendance(d) {
+    setError("");
+    setMessage("");
     try {
       const res = await client.get("/api/staff/attendance", { params: { on_date: d } });
       const byEmployee = {};
+      const idsByEmployee = {};
       const hoursByEmployee = {};
       res.data.forEach((a) => {
         byEmployee[a.employee_id] = a.status;
+        idsByEmployee[a.employee_id] = a.id;
         if (a.hours_worked != null) hoursByEmployee[a.employee_id] = a.hours_worked;
       });
       setSavedCount(Object.keys(byEmployee).length);
       setAttendance(byEmployee);
+      setAttIds(idsByEmployee);
       setHours(hoursByEmployee);
     } catch (err) {
       setError(errorMessage(err, "Could not load attendance"));
@@ -288,6 +329,22 @@ function AttendanceTab({ employees }) {
 
   function setStatus(employeeId, status) {
     setAttendance((prev) => ({ ...prev, [employeeId]: status }));
+  }
+
+  async function clearEmployeeAttendance(employeeId) {
+    const savedId = attIds[employeeId];
+    if (savedId) {
+      try {
+        await client.delete(`/api/staff/attendance/${savedId}`);
+        toastSuccess("Attendance cleared");
+      } catch (err) {
+        toastError(err, "Could not clear attendance");
+        return;
+      }
+    }
+    setAttendance((prev) => { const n = { ...prev }; delete n[employeeId]; return n; });
+    setAttIds((prev) => { const n = { ...prev }; delete n[employeeId]; return n; });
+    setHours((prev) => { const n = { ...prev }; delete n[employeeId]; return n; });
   }
 
   function markAll(status) {
@@ -328,10 +385,8 @@ function AttendanceTab({ employees }) {
         <div className="staff-date">
           <CalendarPicker placeholder="Pick a date" value={attDate} onChange={setAttDate} />
         </div>
-        <input className="staff-search" placeholder="Search employee..."
-          value={search} onChange={(e) => setSearch(e.target.value)} />
-        <button type="button" className="secondary-btn" onClick={() => markAll("present")}
-          disabled={employees.length === 0}>Mark all present</button>
+        <input className="staff-search" placeholder="Search employee..." value={search} onChange={(e) => setSearch(e.target.value)} />
+        <button type="button" className="secondary-btn" onClick={() => markAll("present")} disabled={employees.length === 0}>Mark all present</button>
         <button type="button" onClick={saveAttendance}>Save attendance</button>
       </div>
 
@@ -343,9 +398,7 @@ function AttendanceTab({ employees }) {
           <span key={o.value} className={`att-chip att-${o.value}`}>{o.label}: <strong>{counts[o.value]}</strong></span>
         ))}
         <span className="muted">
-          {savedCount > 0
-            ? `${savedCount} saved for this date — change and save again as needed.`
-            : "Nothing saved for this date yet."}
+          {savedCount > 0 ? `${savedCount} saved for this date — change and save again as needed.` : "Nothing saved for this date yet."}
         </span>
       </div>
 
@@ -353,7 +406,7 @@ function AttendanceTab({ employees }) {
         <div className="scroll-card-body">
           <table className="staff-table">
             <thead>
-              <tr><th>Employee</th><th>Status</th><th>Hours (if hourly)</th></tr>
+              <tr><th>Employee</th><th>Status</th><th>Hours (if hourly)</th><th></th></tr>
             </thead>
             <tbody>
               {filtered.map((e) => (
@@ -374,16 +427,23 @@ function AttendanceTab({ employees }) {
                     </div>
                   </td>
                   <td>
-                    <input type="number" min="0" step="0.5" className="staff-hours"
+                    <input type="number" min="0" max="24" step="0.5" className="staff-hours"
                       disabled={attendance[e.id] !== "hourly"}
                       value={hours[e.id] ?? ""}
                       onChange={(ev) => setHours((h) => ({ ...h, [e.id]: ev.target.value }))} />
                   </td>
+                  <td className="staff-actions">
+                    {attendance[e.id] && (
+                      <button type="button" className="secondary-btn row-btn" onClick={() => clearEmployeeAttendance(e.id)} title="Clear">
+                        <X size={12} /> Clear
+                      </button>
+                    )}
+                  </td>
                 </tr>
               ))}
               {filtered.length === 0 && (
-                <tr><td colSpan={3} className="muted">
-                  {employees.length === 0 ? "No employees added yet." : "No employees match your search."}
+                <tr><td colSpan={4} className="muted">
+                  {employees.length === 0 ? "No active employees." : "No employees match your search."}
                 </td></tr>
               )}
             </tbody>
@@ -396,16 +456,19 @@ function AttendanceTab({ employees }) {
 
 // ---------- Payroll ----------
 
-function PayrollTab({ employees }) {
+function PayrollTab({ employees, settings }) {
   const [month, setMonth] = useState(currentMonthStr());
   const [rows, setRows] = useState([]);
   const [search, setSearch] = useState("");
   const [expandedId, setExpandedId] = useState(null);
   const [payments, setPayments] = useState([]);
-  const [payForm, setPayForm] = useState({ amount: "", advance_deducted: "" });
+  const [payForm, setPayForm] = useState({ amount: "", advance_deducted: "", mode: "", reference: "", notes: "" });
+  const [editingPay, setEditingPay] = useState(null);
+  const [deletePayTarget, setDeletePayTarget] = useState(null);
   const [error, setError] = useState("");
 
   async function loadPayroll(m) {
+    setError("");
     try {
       const res = await client.get("/api/reports/payroll", { params: { month: m } });
       setRows(res.data.employees);
@@ -414,7 +477,19 @@ function PayrollTab({ employees }) {
     }
   }
 
-  useEffect(() => { loadPayroll(month); }, [month]);
+  async function loadEmployeePayments(employeeId, m = month) {
+    try {
+      const res = await client.get("/api/staff/salary-payments", { params: { employee_id: employeeId, month: m } });
+      setPayments(res.data);
+    } catch (err) {
+      setError(errorMessage(err, "Could not load payment history"));
+    }
+  }
+
+  useEffect(() => {
+    loadPayroll(month);
+    if (expandedId) loadEmployeePayments(expandedId, month);
+  }, [month]);
 
   async function toggleExpand(employeeId) {
     if (expandedId === employeeId) {
@@ -422,42 +497,81 @@ function PayrollTab({ employees }) {
       return;
     }
     setExpandedId(employeeId);
-    setPayForm({ amount: "", advance_deducted: "" });
+    setPayments([]);
+    setPayForm({ amount: "", advance_deducted: "", mode: "", reference: "", notes: "" });
     setError("");
-    try {
-      const res = await client.get("/api/staff/salary-payments", { params: { employee_id: employeeId } });
-      setPayments(res.data);
-    } catch (err) {
-      setError(errorMessage(err, "Could not load payment history"));
-    }
+    await loadEmployeePayments(employeeId, month);
   }
 
   async function recordPayment(employeeId) {
-    if (!payForm.amount) return;
     setError("");
+    const amt = Number(payForm.amount);
+    const adv = Number(payForm.advance_deducted) || 0;
+    if (!amt || amt <= 0) return setError("Enter a payment amount greater than zero");
+    if (adv < 0) return setError("Advance deducted cannot be negative");
     try {
       await client.post("/api/staff/salary-payments", {
         employee_id: employeeId,
         month,
-        amount: Number(payForm.amount),
-        advance_deducted: Number(payForm.advance_deducted) || 0,
+        amount: amt,
+        advance_deducted: adv,
+        mode: payForm.mode.trim() || null,
+        reference: payForm.reference.trim() || null,
+        notes: payForm.notes.trim() || null,
       });
-      setPayForm({ amount: "", advance_deducted: "" });
-      const res = await client.get("/api/staff/salary-payments", { params: { employee_id: employeeId } });
-      setPayments(res.data);
-      loadPayroll(month);
+      setPayForm({ amount: "", advance_deducted: "", mode: "", reference: "", notes: "" });
+      toastSuccess("Salary payment recorded");
+      await loadEmployeePayments(employeeId, month);
+      await loadPayroll(month);
     } catch (err) {
       setError(errorMessage(err, "Could not record payment"));
     }
   }
 
+  async function saveEditedPayment(e) {
+    e.preventDefault();
+    if (!editingPay) return;
+    try {
+      await client.put(`/api/staff/salary-payments/${editingPay.id}`, {
+        month: editingPay.month,
+        amount: Number(editingPay.amount),
+        advance_deducted: Number(editingPay.advance_deducted) || 0,
+        mode: editingPay.mode.trim() || null,
+        reference: editingPay.reference.trim() || null,
+        notes: editingPay.notes.trim() || null,
+      });
+      setEditingPay(null);
+      toastSuccess("Payment updated");
+      await loadEmployeePayments(expandedId, month);
+      await loadPayroll(month);
+    } catch (err) {
+      toastError(err, "Could not update payment");
+    }
+  }
+
+  async function confirmDeletePay() {
+    if (!deletePayTarget) return;
+    try {
+      await client.delete(`/api/staff/salary-payments/${deletePayTarget.id}`);
+      setDeletePayTarget(null);
+      toastSuccess("Payment deleted");
+      await loadEmployeePayments(expandedId, month);
+      await loadPayroll(month);
+    } catch (err) {
+      setDeletePayTarget(null);
+      toastError(err, "Could not delete payment");
+    }
+  }
+
   function printPayslip(row) {
     const emp = employees.find((e) => e.id === row.employee_id);
-    const win = window.open("", "_blank", "width=480,height=640");
+    const win = window.open("", "_blank", "width=520,height=680");
     if (!win) {
       setError("Allow pop-ups to print the payslip");
       return;
     }
+    const hotel = escapeHtml(settings?.hotel_name || "Rockfort HMS");
+    const addr = settings?.address ? `<p style="color:#666;margin:2px 0;font-size:12px;">${escapeHtml(settings.address)}</p>` : "";
     const safeName = escapeHtml(row.full_name);
     const safeRole = escapeHtml(row.role);
     const safeMonth = escapeHtml(month);
@@ -465,16 +579,20 @@ function PayrollTab({ employees }) {
     const safeSalary = row.salary != null ? escapeHtml(money(row.salary)) : "not set";
     win.document.write(`
       <html><head><title>Payslip - ${safeName} - ${safeMonth}</title></head>
-      <body style="font-family: system-ui, sans-serif; padding: 24px;">
-        <h2>Payslip &mdash; ${safeMonth}</h2>
-        <p><strong>${safeName}</strong> (${safeRole})</p>
+      <body style="font-family: system-ui, sans-serif; padding: 28px;">
+        <h2 style="margin:0;">${hotel}</h2>${addr}
+        <h3 style="margin:12px 0 4px;">Payslip &mdash; ${safeMonth}</h3>
+        <p><strong>${safeName}</strong> (${safeRole}) · Issued ${escapeHtml(new Date().toLocaleDateString("en-IN"))}</p>
         <hr/>
         <p>Monthly salary on file: ${safeSalary}</p>
         <p>Present: ${Number(row.days_present || 0)} &nbsp; Half-day: ${Number(row.days_half_day || 0)} &nbsp; Hourly: ${Number(row.days_hourly || 0)} (${Number(row.hours_worked_total || 0)} hrs) &nbsp; Absent: ${Number(row.days_absent || 0)}</p>
         <p>Calculated payable: <strong>${escapeHtml(money(row.calculated_amount))}</strong></p>
-        <p>Paid this month: ${escapeHtml(money(row.paid_this_month))}</p>
+        <p>Paid / adjusted this month: ${escapeHtml(money(row.paid_this_month))}</p>
         <p>Balance: <strong>${escapeHtml(money(row.balance))}</strong></p>
         <p style="color:#888;font-size:12px;">Phone: ${safePhone}</p>
+        <div style="margin-top:48px;display:flex;justify-content:space-between;font-size:12px;color:#555;">
+          <span>Employee Signature</span><span>Authorized Signatory</span>
+        </div>
       </body></html>
     `);
     win.document.close();
@@ -488,8 +606,7 @@ function PayrollTab({ employees }) {
     <div>
       <div className="staff-toolbar">
         <input className="staff-month" type="month" value={month} onChange={(e) => setMonth(e.target.value)} />
-        <input className="staff-search" placeholder="Search employee..."
-          value={search} onChange={(e) => setSearch(e.target.value)} />
+        <input className="staff-search" placeholder="Search employee..." value={search} onChange={(e) => setSearch(e.target.value)} />
       </div>
 
       {error && <div className="error-box">{error}</div>}
@@ -535,7 +652,7 @@ function PayrollTab({ employees }) {
                       <td colSpan={10}>
                         <div className="bill-detail">
                           <div className="staff-summary">
-                            <strong>{r.full_name}: this month</strong>
+                            <strong>{r.full_name}: {month}</strong>
                             <button type="button" className="secondary-btn" onClick={() => printPayslip(r)}>Print payslip</button>
                           </div>
                           <div className="bill-pay-row">
@@ -543,21 +660,42 @@ function PayrollTab({ employees }) {
                               onChange={(e) => setPayForm({ ...payForm, amount: e.target.value })} />
                             <input placeholder="Advance deducted" type="number" min="0" step="0.01" value={payForm.advance_deducted}
                               onChange={(e) => setPayForm({ ...payForm, advance_deducted: e.target.value })} />
+                            <input placeholder="Mode (Cash/UPI)" value={payForm.mode}
+                              onChange={(e) => setPayForm({ ...payForm, mode: e.target.value })} />
+                            <input placeholder="Ref / note" value={payForm.reference}
+                              onChange={(e) => setPayForm({ ...payForm, reference: e.target.value })} />
                             <button type="button" onClick={() => recordPayment(r.employee_id)}>Record payment</button>
                           </div>
                           <table className="staff-table staff-history">
-                            <thead><tr><th>Month</th><th className="num">Amount</th><th className="num">Advance deducted</th><th>Paid on</th></tr></thead>
+                            <thead><tr><th>Month</th><th className="num">Amount</th><th className="num">Advance deducted</th><th>Mode / Ref</th><th>Paid on</th><th></th></tr></thead>
                             <tbody>
                               {payments.map((p) => (
                                 <tr key={p.id}>
                                   <td>{p.month}</td>
                                   <td className="num">{money(p.amount)}</td>
                                   <td className="num">{money(p.advance_deducted)}</td>
+                                  <td>{[p.mode, p.reference, p.notes].filter(Boolean).join(" · ") || "—"}</td>
                                   <td>{new Date(p.paid_at).toLocaleDateString()}</td>
+                                  <td className="staff-actions">
+                                    <button
+                                      type="button"
+                                      className="secondary-btn row-btn"
+                                      onClick={() => setEditingPay({
+                                        id: p.id, month: p.month, amount: String(p.amount),
+                                        advance_deducted: String(p.advance_deducted || 0),
+                                        mode: p.mode || "", reference: p.reference || "", notes: p.notes || "",
+                                      })}
+                                    >
+                                      <Pencil size={12} />
+                                    </button>
+                                    <button type="button" className="secondary-btn row-btn" style={{ color: "var(--danger-solid)" }} onClick={() => setDeletePayTarget(p)}>
+                                      <Trash2 size={12} />
+                                    </button>
+                                  </td>
                                 </tr>
                               ))}
                               {payments.length === 0 && (
-                                <tr><td colSpan={4} className="muted">No payments recorded yet.</td></tr>
+                                <tr><td colSpan={6} className="muted">No payments recorded for {month}.</td></tr>
                               )}
                             </tbody>
                           </table>
@@ -576,6 +714,58 @@ function PayrollTab({ employees }) {
           </table>
         </div>
       </section>
+
+      <Modal
+        open={Boolean(editingPay)}
+        onClose={() => setEditingPay(null)}
+        title="Edit Salary Payment"
+        size="sm"
+        footer={
+          <>
+            <button type="button" className="ui-btn-ghost" onClick={() => setEditingPay(null)}>Cancel</button>
+            <button type="submit" form="edit-sal-form">Save Changes</button>
+          </>
+        }
+      >
+        {editingPay && (
+          <form id="edit-sal-form" onSubmit={saveEditedPayment} className="ui-form-grid">
+            <div className="ui-field">
+              <label>Month</label>
+              <input type="month" value={editingPay.month} onChange={(e) => setEditingPay({ ...editingPay, month: e.target.value })} required />
+            </div>
+            <div className="ui-field">
+              <label>Amount Paid</label>
+              <input type="number" min="0.01" step="0.01" value={editingPay.amount} onChange={(e) => setEditingPay({ ...editingPay, amount: e.target.value })} required />
+            </div>
+            <div className="ui-field">
+              <label>Advance Deducted</label>
+              <input type="number" min="0" step="0.01" value={editingPay.advance_deducted} onChange={(e) => setEditingPay({ ...editingPay, advance_deducted: e.target.value })} />
+            </div>
+            <div className="ui-field">
+              <label>Mode</label>
+              <input value={editingPay.mode} onChange={(e) => setEditingPay({ ...editingPay, mode: e.target.value })} />
+            </div>
+            <div className="ui-field span-2">
+              <label>Reference</label>
+              <input value={editingPay.reference} onChange={(e) => setEditingPay({ ...editingPay, reference: e.target.value })} />
+            </div>
+            <div className="ui-field span-2">
+              <label>Notes</label>
+              <input value={editingPay.notes} onChange={(e) => setEditingPay({ ...editingPay, notes: e.target.value })} />
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      <ConfirmDialog
+        open={Boolean(deletePayTarget)}
+        title="Delete Salary Payment"
+        message={`Delete salary payment of ${money(deletePayTarget?.amount)} for ${deletePayTarget?.month}?`}
+        confirmLabel="Delete"
+        danger
+        onConfirm={confirmDeletePay}
+        onCancel={() => setDeletePayTarget(null)}
+      />
     </div>
   );
 }
@@ -604,32 +794,25 @@ function WorkLogTab({ employees }) {
       const m = today.getMonth();
       return { from_date: isoOf(new Date(y, m, 1)), to_date: isoOf(new Date(y, m + 1, 0)) };
     }
-    if (period === "date") {
-      return { from_date: specificDate, to_date: specificDate };
-    }
-    if (period === "range") {
-      return { from_date: fromDate, to_date: toDate };
-    }
+    if (period === "date") return { from_date: specificDate, to_date: specificDate };
+    if (period === "range") return { from_date: fromDate, to_date: toDate };
     return {};
   }
 
-  async function load() {
+  useEffect(() => {
+    let cancelled = false;
     setError("");
-    try {
-      const res = await client.get("/api/staff/work-log", {
-        params: {
-          employee_id: employeeId !== "all" ? employeeId : undefined,
-          work_type: workType !== "all" ? workType : undefined,
-          ...computeRange(),
-        },
-      });
-      setEntries(res.data);
-    } catch (err) {
-      setError(errorMessage(err, "Could not load the work log"));
-    }
-  }
-
-  useEffect(() => { load(); }, [employeeId, workType, period, specificDate, fromDate, toDate]);
+    client.get("/api/staff/work-log", {
+      params: {
+        employee_id: employeeId !== "all" ? employeeId : undefined,
+        work_type: workType !== "all" ? workType : undefined,
+        ...computeRange(),
+      },
+    })
+      .then((res) => { if (!cancelled) setEntries(res.data); })
+      .catch((err) => { if (!cancelled) setError(errorMessage(err, "Could not load the work log")); });
+    return () => { cancelled = true; };
+  }, [employeeId, workType, period, specificDate, fromDate, toDate]);
 
   const employeeOptions = [
     { value: "all", label: "All employees" },
@@ -648,17 +831,14 @@ function WorkLogTab({ employees }) {
         <CustomDropdown value={employeeId} allowCustom={false} options={employeeOptions} onChange={setEmployeeId} />
         <CustomDropdown value={workType} allowCustom={false} options={WORK_TYPE_OPTIONS} onChange={setWorkType} />
         <CustomDropdown value={period} allowCustom={false} options={PERIOD_OPTIONS} onChange={setPeriod} />
-        {period === "date" && (
-          <CalendarPicker placeholder="Pick a date" value={specificDate} onChange={setSpecificDate} />
-        )}
+        {period === "date" && <CalendarPicker placeholder="Pick a date" value={specificDate} onChange={setSpecificDate} />}
         {period === "range" && (
           <>
             <CalendarPicker placeholder="From" value={fromDate} onChange={setFromDate} />
             <CalendarPicker placeholder="To" value={toDate} minDate={fromDate} onChange={setToDate} />
           </>
         )}
-        <input className="staff-search" placeholder="Search description, employee, status..."
-          value={search} onChange={(e) => setSearch(e.target.value)} />
+        <input className="staff-search" placeholder="Search description, employee, status..." value={search} onChange={(e) => setSearch(e.target.value)} />
       </div>
 
       {error && <div className="error-box">{error}</div>}
@@ -677,9 +857,7 @@ function WorkLogTab({ employees }) {
                   <td><StatusBadge status={e.status} /></td>
                 </tr>
               ))}
-              {filtered.length === 0 && (
-                <tr><td colSpan={5} className="muted">No matching work records.</td></tr>
-              )}
+              {filtered.length === 0 && <tr><td colSpan={5} className="muted">No matching work records.</td></tr>}
             </tbody>
           </table>
         </div>

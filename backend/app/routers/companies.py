@@ -28,8 +28,12 @@ def list_companies(db: Session = Depends(get_db), _=Depends(_READ_ROLES)):
 
 @router.post("", response_model=schemas.CompanyOut)
 def create_company(payload: schemas.CompanyCreate, db: Session = Depends(get_db), _=Depends(_WRITE_ROLES)):
+    name = (payload.name or "").strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Company name is required")
     _validate_company_fields(payload.default_discount_percent, payload.credit_limit, payload.payment_due_days)
     data = payload.model_dump()
+    data["name"] = name
     company = models.Company(**data, created_at=hotel_now())
     db.add(company)
     db.commit()
@@ -51,6 +55,11 @@ def update_company(company_id: int, payload: schemas.CompanyUpdate, db: Session 
     if not company:
         raise HTTPException(status_code=404, detail="Company not found")
     data = payload.model_dump(exclude_unset=True)
+    if "name" in data:
+        name = (data["name"] or "").strip()
+        if not name:
+            raise HTTPException(status_code=400, detail="Company name cannot be blank")
+        data["name"] = name
     _validate_company_fields(data.get("default_discount_percent"), data.get("credit_limit"), data.get("payment_due_days"))
     for field, value in data.items():
         setattr(company, field, value)
@@ -96,6 +105,20 @@ def upsert_rate(company_id: int, payload: schemas.CompanyRateCreate, db: Session
         ))
     db.commit()
     db.refresh(company)
+    return company
+
+
+@router.put("/{company_id}/rates/{rate_id}", response_model=schemas.CompanyOut)
+def update_rate(company_id: int, rate_id: int, payload: schemas.CompanyRateCreate, db: Session = Depends(get_db), _=Depends(_WRITE_ROLES)):
+    _validate_company_fields(payload.discount_percent, None, None)
+    rate = db.query(models.CompanyRate).filter(
+        models.CompanyRate.id == rate_id, models.CompanyRate.company_id == company_id
+    ).first()
+    if not rate:
+        raise HTTPException(status_code=404, detail="Rate not found")
+    rate.discount_percent = payload.discount_percent
+    db.commit()
+    company = db.query(models.Company).filter(models.Company.id == company_id).first()
     return company
 
 

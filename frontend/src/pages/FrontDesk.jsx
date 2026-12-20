@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   Ban,
   BedDouble,
@@ -8,12 +8,15 @@ import {
   ChevronRight,
   LogIn,
   LogOut,
+  Pencil,
   Plus,
   Receipt,
   Search,
+  Trash2,
   Users,
 } from "lucide-react";
 import client from "../api/client";
+import { useAuth } from "../context/AuthContext";
 import PageTitle from "../components/PageTitle";
 import CustomDropdown from "../components/CustomDropdown";
 import CalendarPicker from "../components/CalendarPicker";
@@ -22,6 +25,7 @@ import Drawer from "../components/Drawer";
 import Modal from "../components/Modal";
 import ConfirmDialog from "../components/ConfirmDialog";
 import EmptyState from "../components/EmptyState";
+import { toastError, toastSuccess } from "../components/ErrorToast";
 import { localDateISO, money } from "../utils/format";
 import { errorMessage } from "../utils/errors";
 import { PRESET_PROOF_TYPES } from "../constants";
@@ -51,7 +55,7 @@ function emptyGuestForm() {
 function emptyBooking() {
   return {
     booking_type: "rooms", space_ids: [], check_in_date: "", check_out_date: "", stay_amount: "",
-    bill_mode: "separate", billed_to: "guest",
+    bill_mode: "separate", billed_to: "guest", adults: "1", children: "0", notes: "",
   };
 }
 
@@ -87,7 +91,10 @@ function initialsOf(name) {
 }
 
 export default function FrontDesk() {
+  const { user } = useAuth();
+  const canDelete = ["admin", "manager"].includes(user?.role);
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [houses, setHouses] = useState([]);
   const [houseId, setHouseId] = useState(null);
   const [bookings, setBookings] = useState([]);
@@ -105,8 +112,12 @@ export default function FrontDesk() {
   const [drawerBill, setDrawerBill] = useState(null);
   const [drawerOrders, setDrawerOrders] = useState([]);
   const [drawerErr, setDrawerErr] = useState("");
-  const [confirmAction, setConfirmAction] = useState(null); // { booking, action, label, danger }
+  const [confirmAction, setConfirmAction] = useState(null); // { booking, action, label, danger, isGroup? }
   const [actionBusy, setActionBusy] = useState(false);
+
+  // Edit Booking Modal
+  const [editModal, setEditModal] = useState(null); // { booking, form, avail }
+  const [editError, setEditError] = useState("");
 
   // Booking Modal + Guest Master
   const [showBookingModal, setShowBookingModal] = useState(false);
@@ -138,14 +149,14 @@ export default function FrontDesk() {
     try {
       const res = await client.get("/api/guests");
       setGuests(res.data);
-    } catch { /* ignore */ }
+    } catch (err) { toastError(err, "Could not load guests"); }
   }
 
   async function loadCompanies() {
     try {
       const res = await client.get("/api/companies");
       setCompanies(res.data);
-    } catch { /* ignore */ }
+    } catch (err) { toastError(err, "Could not load companies"); }
   }
 
   async function loadBookings(id) {
@@ -161,6 +172,18 @@ export default function FrontDesk() {
   useEffect(() => {
     if (houseId) loadBookings(houseId);
   }, [houseId]);
+
+  useEffect(() => {
+    const guestParam = searchParams.get("guest");
+    if (guestParam && guests.length > 0 && houseId) {
+      const g = guests.find((x) => String(x.id) === String(guestParam));
+      if (g) {
+        openBookingModal();
+        selectGuest(g);
+        setSearchParams({}, { replace: true });
+      }
+    }
+  }, [guests, houseId, searchParams]);
 
   useEffect(() => {
     const validDates = form.check_in_date && form.check_out_date && form.check_out_date > form.check_in_date;
@@ -208,6 +231,22 @@ export default function FrontDesk() {
     setDrawerErr("");
     setError("");
     try {
+      if (confirmAction.action === "delete") {
+        await client.delete(`/api/bookings/${confirmAction.booking.id}?force=true`);
+        await loadBookings(houseId);
+        if (activeBooking && activeBooking.id === confirmAction.booking.id) setActiveBooking(null);
+        toastSuccess("Booking deleted");
+        setConfirmAction(null);
+        return;
+      }
+      if (confirmAction.isGroup) {
+        await client.post(`/api/bookings/group/${confirmAction.booking.group_code}/${confirmAction.action}`);
+        await loadBookings(houseId);
+        setActiveBooking(null);
+        toastSuccess(`Group ${confirmAction.action.replace("-", " ")} completed`);
+        setConfirmAction(null);
+        return;
+      }
       const res = await client.post(`/api/bookings/${confirmAction.booking.id}/${confirmAction.action}`);
       await loadBookings(houseId);
       if (activeBooking && activeBooking.id === confirmAction.booking.id) {
@@ -215,6 +254,7 @@ export default function FrontDesk() {
         const bRes = await client.get(`/api/bills/booking/${res.data.id}`).catch(() => null);
         if (bRes) setDrawerBill(bRes.data);
       }
+      toastSuccess(`Booking ${confirmAction.action.replace("-", " ")} done`);
       setConfirmAction(null);
     } catch (err) {
       const msg = errorMessage(err, `Could not ${confirmAction.action} booking`);
@@ -226,13 +266,88 @@ export default function FrontDesk() {
     }
   }
 
-  function requestAction(booking, action) {
+  function requestAction(booking, action, isGroup = false) {
+    const dueWarn = action === "check-out" && drawerBill && drawerBill.balance_due > 0 && activeBooking?.id === booking.id
+      ? ` Note: Balance due is ${money(drawerBill.balance_due)}.`
+      : "";
     const meta = {
-      "check-in": { label: "Check In Guest", desc: `Check in ${booking.guest_name || "guest"} (${booking.booking_code})?`, danger: false },
-      "check-out": { label: "Check Out Guest", desc: `Check out ${booking.guest_name || "guest"} (${booking.booking_code})? Cleaning tasks will be queued automatically.`, danger: false },
-      cancel: { label: "Cancel Booking", desc: `Cancel booking ${booking.booking_code} for ${booking.guest_name || "guest"}? Unpaid room charges will be cleared.`, danger: true },
+      "check-in": { label: isGroup ? "Check In Entire Group" : "Check In Guest", desc: isGroup ? `Check in all booked rooms in group ${booking.group_code}?` : `Check in ${booking.guest_name || "guest"} (${booking.booking_code})?`, danger: false },
+      "check-out": { label: isGroup ? "Check Out Entire Group" : "Check Out Guest", desc: (isGroup ? `Check out all in-house rooms in group ${booking.group_code}?` : `Check out ${booking.guest_name || "guest"} (${booking.booking_code})? Cleaning tasks will be queued automatically.`) + dueWarn, danger: false },
+      cancel: { label: isGroup ? "Cancel Entire Group" : "Cancel Booking", desc: isGroup ? `Cancel all booked rooms in group ${booking.group_code}?` : `Cancel booking ${booking.booking_code} for ${booking.guest_name || "guest"}? Unpaid room charges will be cleared.`, danger: true },
+      delete: { label: "Delete Booking", desc: `Permanently delete booking ${booking.booking_code} and its linked records?`, danger: true },
     }[action];
-    setConfirmAction({ booking, action, ...meta });
+    setConfirmAction({ booking, action, isGroup, ...meta });
+  }
+
+  async function openEditBooking(b) {
+    setEditError("");
+    const init = {
+      guest_id: String(b.guest_id),
+      booking_type: b.booking_type,
+      space_ids: b.room_ids || [],
+      check_in_date: b.check_in_date,
+      check_out_date: b.check_out_date,
+      stay_amount: b.stay_amount != null ? String(b.stay_amount) : "",
+      adults: String(b.adults ?? 1),
+      children: String(b.children ?? 0),
+      notes: b.notes || "",
+    };
+    setEditModal({ booking: b, form: init, avail: null });
+    try {
+      const av = await client.get("/api/bookings/availability", {
+        params: { house_id: b.house_id, check_in: b.check_in_date, check_out: b.check_out_date, exclude_booking_id: b.id },
+      });
+      setEditModal((prev) => (prev ? { ...prev, avail: av.data } : null));
+    } catch { /* non-fatal */ }
+  }
+
+  async function refreshEditAvail(b, checkIn, checkOut) {
+    if (!checkIn || !checkOut || checkOut <= checkIn) return;
+    try {
+      const av = await client.get("/api/bookings/availability", {
+        params: { house_id: b.house_id, check_in: checkIn, check_out: checkOut, exclude_booking_id: b.id },
+      });
+      setEditModal((prev) => (prev && prev.booking.id === b.id ? { ...prev, avail: av.data } : prev));
+    } catch { /* ignore */ }
+  }
+
+  async function saveEditBooking(e) {
+    e.preventDefault();
+    if (!editModal) return;
+    const { booking, form: f } = editModal;
+    setEditError("");
+    if (!f.check_in_date || !f.check_out_date || f.check_out_date <= f.check_in_date) {
+      return setEditError("Check-out date must be after check-in date");
+    }
+    if (f.booking_type === "rooms" && (!f.space_ids || f.space_ids.length === 0)) {
+      return setEditError("Select at least one room");
+    }
+    setSubmitting(true);
+    try {
+      const res = await client.put(`/api/bookings/${booking.id}`, {
+        guest_id: Number(f.guest_id),
+        booking_type: f.booking_type,
+        space_ids: f.booking_type === "rooms" ? f.space_ids.map(Number) : undefined,
+        check_in_date: f.check_in_date,
+        check_out_date: f.check_out_date,
+        stay_amount: f.stay_amount !== "" ? Number(f.stay_amount) : null,
+        adults: Number(f.adults) || 1,
+        children: Number(f.children) || 0,
+        notes: f.notes.trim() || null,
+      });
+      setEditModal(null);
+      toastSuccess("Booking updated");
+      await loadBookings(houseId);
+      if (activeBooking && activeBooking.id === booking.id) {
+        setActiveBooking(res.data);
+        const bRes = await client.get(`/api/bills/booking/${res.data.id}`).catch(() => null);
+        if (bRes) setDrawerBill(bRes.data);
+      }
+    } catch (err) {
+      setEditError(errorMessage(err, "Could not update booking"));
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   const proofTypeOptions = useMemo(
@@ -324,18 +439,28 @@ export default function FrontDesk() {
       const rooms = [];
       for (const r of timelineRooms) {
         const rg = roomGuests[r.id];
-        const guestPayload = {
-          ...emptyGuestForm(),
-          full_name: rg.full_name.trim(),
-          phone: rg.phone,
-          email: rg.email,
-          id_proof_type: rg.id_proof_type,
-          id_proof_number: rg.id_proof_number,
-          company_id: rg.company_id ? Number(rg.company_id) : null,
-        };
         let guestId = rg.guest_id;
-        if (guestId) await client.put(`/api/guests/${guestId}`, guestPayload);
-        else guestId = (await client.post("/api/guests", guestPayload)).data.id;
+        if (guestId) {
+          const patch = {
+            full_name: rg.full_name.trim(),
+            phone: rg.phone,
+            id_proof_type: rg.id_proof_type,
+            id_proof_number: rg.id_proof_number,
+            company_id: rg.company_id ? Number(rg.company_id) : null,
+          };
+          if (rg.email) patch.email = rg.email;
+          await client.put(`/api/guests/${guestId}`, patch);
+        } else {
+          guestId = (await client.post("/api/guests", {
+            ...emptyGuestForm(),
+            full_name: rg.full_name.trim(),
+            phone: rg.phone,
+            email: rg.email,
+            id_proof_type: rg.id_proof_type,
+            id_proof_number: rg.id_proof_number,
+            company_id: rg.company_id ? Number(rg.company_id) : null,
+          })).data.id;
+        }
         rooms.push({
           space_id: r.id,
           guest_id: guestId,
@@ -387,8 +512,12 @@ export default function FrontDesk() {
         guest_id: guestId,
         space_ids: form.space_ids.map(Number),
         stay_amount: form.stay_amount !== "" ? Number(form.stay_amount) : null,
+        adults: Number(form.adults) || 1,
+        children: Number(form.children) || 0,
+        notes: (form.notes || "").trim() || null,
       });
       setShowBookingModal(false);
+      toastSuccess("Booking confirmed");
       loadGuests();
       loadBookings(houseId);
     } catch (err) {
@@ -665,12 +794,22 @@ export default function FrontDesk() {
                 <LogOut size={14} /> Check Out
               </button>
             )}
-            <button type="button" className="ui-btn-sm ui-btn-ghost" onClick={() => { setActiveBooking(null); navigate("/billing"); }}>
+            {activeBooking.status !== "cancelled" && (
+              <button type="button" className="ui-btn-sm ui-btn-ghost" onClick={() => openEditBooking(activeBooking)}>
+                <Pencil size={14} /> Edit
+              </button>
+            )}
+            <button type="button" className="ui-btn-sm ui-btn-ghost" onClick={() => { setActiveBooking(null); navigate(`/billing?booking=${activeBooking.id}`); }}>
               <Receipt size={14} /> Go to Billing
             </button>
             {activeBooking.status === "booked" && (
               <button type="button" className="ui-btn-sm danger-outline-btn" style={{ marginLeft: "auto" }} onClick={() => requestAction(activeBooking, "cancel")}>
                 <Ban size={14} /> Cancel
+              </button>
+            )}
+            {canDelete && (
+              <button type="button" className="ui-btn-sm danger-outline-btn" onClick={() => requestAction(activeBooking, "delete")}>
+                <Trash2 size={14} /> Delete
               </button>
             )}
           </>
@@ -727,9 +866,24 @@ export default function FrontDesk() {
               <div className="ui-info-val">{activeBooking.actual_check_out ? new Date(activeBooking.actual_check_out).toLocaleString() : "—"}</div>
             </div>
             {activeBooking.group_code && (
-              <div style={{ gridColumn: "span 2" }}>
+              <div style={{ gridColumn: "span 2", display: "flex", flexDirection: "column", gap: 8 }}>
                 <div className="ui-info-label">Group / Bill Mode</div>
                 <div className="ui-info-val">{activeBooking.group_code} ({activeBooking.bill_mode || "separate"})</div>
+                <div className="ui-row-actions">
+                  <button type="button" className="ui-btn-sm ui-btn-ghost" onClick={() => requestAction(activeBooking, "check-in", true)}>Check In Group</button>
+                  <button type="button" className="ui-btn-sm ui-btn-ghost" onClick={() => requestAction(activeBooking, "check-out", true)}>Check Out Group</button>
+                  <button type="button" className="ui-btn-sm danger-outline-btn" onClick={() => requestAction(activeBooking, "cancel", true)}>Cancel Group</button>
+                </div>
+              </div>
+            )}
+            <div>
+              <div className="ui-info-label">Guests</div>
+              <div className="ui-info-val">{activeBooking.adults || 1} adult(s){activeBooking.children ? `, ${activeBooking.children} child(ren)` : ""}</div>
+            </div>
+            {activeBooking.notes && (
+              <div style={{ gridColumn: "span 2" }}>
+                <div className="ui-info-label">Notes</div>
+                <div className="ui-info-val">{activeBooking.notes}</div>
               </div>
             )}
           </div>
@@ -852,7 +1006,11 @@ export default function FrontDesk() {
                     onChange={(e) => {
                       const v = e.target.value;
                       setGuestForm({ ...guestForm, full_name: v });
-                      if (!v) setSelectedGuestId(null);
+                      // Typing a different name clears the linked guest ID so we never silently overwrite another guest.
+                      const matched = selectedGuestId && guests.find((g) => g.id === selectedGuestId);
+                      if (!v || (matched && matched.full_name.trim().toLowerCase() !== v.trim().toLowerCase())) {
+                        setSelectedGuestId(null);
+                      }
                       setShowSuggestions(true);
                     }}
                     onFocus={() => setShowSuggestions(true)}
@@ -927,6 +1085,18 @@ export default function FrontDesk() {
                   <label>Preferences / Notes</label>
                   <textarea rows={2} placeholder="Special requests" value={guestForm.preferences} onChange={(e) => setGuestForm({ ...guestForm, preferences: e.target.value })} style={{ minHeight: 54 }} />
                 </div>
+                <div className="ui-field">
+                  <label>Adults</label>
+                  <input type="number" min="1" value={form.adults} onChange={(e) => setForm({ ...form, adults: e.target.value })} />
+                </div>
+                <div className="ui-field">
+                  <label>Children</label>
+                  <input type="number" min="0" value={form.children} onChange={(e) => setForm({ ...form, children: e.target.value })} />
+                </div>
+                <div className="ui-field span-2">
+                  <label>Booking Notes</label>
+                  <input placeholder="Early check-in, extra bed, etc." value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
+                </div>
               </div>
 
               <div>
@@ -949,7 +1119,12 @@ export default function FrontDesk() {
                             borderRadius: 10,
                             opacity: r.available ? 1 : 0.5,
                           }}
-                          onClick={() => setForm((f) => ({ ...f, space_ids: picked ? [] : [r.space_id] }))}
+                          onClick={() => setForm((f) => ({
+                            ...f,
+                            space_ids: picked
+                              ? f.space_ids.filter((id) => id !== r.space_id)
+                              : [...f.space_ids, r.space_id],
+                          }))}
                         >
                           <span style={{ fontWeight: 700 }}>{r.name}</span>
                           <span style={{ fontSize: 11 }}>{r.available ? (picked ? "Selected" : "Free") : "Booked"}</span>
@@ -1034,6 +1209,110 @@ export default function FrontDesk() {
             </>
           )}
         </form>
+      </Modal>
+
+      {/* Edit Booking Modal */}
+      <Modal
+        open={Boolean(editModal)}
+        onClose={() => setEditModal(null)}
+        title={`Edit Booking — ${editModal?.booking?.booking_code || ""}`}
+        size="wide"
+        footer={
+          <>
+            <button type="button" className="ui-btn-ghost" onClick={() => setEditModal(null)}>Cancel</button>
+            <button type="submit" form="edit-booking-form" disabled={submitting}>
+              {submitting ? "Saving…" : "Save Changes"}
+            </button>
+          </>
+        }
+      >
+        {editModal && (
+          <form id="edit-booking-form" onSubmit={saveEditBooking} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+            {editError && <div className="error-box">{editError}</div>}
+            <div className="ui-form-grid cols-3">
+              <div className="ui-field">
+                <label>Guest</label>
+                <CustomDropdown
+                  allowCustom={false}
+                  value={editModal.form.guest_id}
+                  options={guests.map((g) => ({ value: String(g.id), label: g.full_name }))}
+                  onChange={(v) => setEditModal({ ...editModal, form: { ...editModal.form, guest_id: v } })}
+                />
+              </div>
+              <div className="ui-field">
+                <label>Check-in Date</label>
+                <CalendarPicker
+                  value={editModal.form.check_in_date}
+                  onChange={(v) => {
+                    const nextOut = editModal.form.check_out_date <= v ? addDays(v, 1) : editModal.form.check_out_date;
+                    setEditModal({ ...editModal, form: { ...editModal.form, check_in_date: v, check_out_date: nextOut } });
+                    refreshEditAvail(editModal.booking, v, nextOut);
+                  }}
+                />
+              </div>
+              <div className="ui-field">
+                <label>Check-out Date</label>
+                <CalendarPicker
+                  value={editModal.form.check_out_date}
+                  minDate={editModal.form.check_in_date ? addDays(editModal.form.check_in_date, 1) : undefined}
+                  onChange={(v) => {
+                    setEditModal({ ...editModal, form: { ...editModal.form, check_out_date: v } });
+                    refreshEditAvail(editModal.booking, editModal.form.check_in_date, v);
+                  }}
+                />
+              </div>
+              <div className="ui-field">
+                <label>Stay Amount (₹)</label>
+                <input
+                  type="number"
+                  min="0"
+                  step="0.01"
+                  value={editModal.form.stay_amount}
+                  onChange={(e) => setEditModal({ ...editModal, form: { ...editModal.form, stay_amount: e.target.value } })}
+                />
+              </div>
+              <div className="ui-field">
+                <label>Adults</label>
+                <input type="number" min="1" value={editModal.form.adults} onChange={(e) => setEditModal({ ...editModal, form: { ...editModal.form, adults: e.target.value } })} />
+              </div>
+              <div className="ui-field">
+                <label>Children</label>
+                <input type="number" min="0" value={editModal.form.children} onChange={(e) => setEditModal({ ...editModal, form: { ...editModal.form, children: e.target.value } })} />
+              </div>
+              <div className="ui-field span-3">
+                <label>Notes</label>
+                <input value={editModal.form.notes} onChange={(e) => setEditModal({ ...editModal, form: { ...editModal.form, notes: e.target.value } })} />
+              </div>
+            </div>
+            {editModal.form.booking_type === "rooms" && editModal.avail?.rooms?.length > 0 && (
+              <div>
+                <div className="ui-info-label" style={{ marginBottom: 8 }}>Rooms (click to toggle)</div>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(170px, 1fr))", gap: 8 }}>
+                  {editModal.avail.rooms.map((r) => {
+                    const picked = editModal.form.space_ids.includes(r.space_id);
+                    return (
+                      <button
+                        key={r.space_id}
+                        type="button"
+                        disabled={!r.available && !picked}
+                        className={picked ? "" : "ui-btn-ghost"}
+                        style={{ justifyContent: "space-between", padding: "8px 12px", borderRadius: 10, opacity: r.available || picked ? 1 : 0.5 }}
+                        onClick={() => setEditModal((prev) => {
+                          const cur = prev.form.space_ids;
+                          const next = picked ? cur.filter((id) => id !== r.space_id) : [...cur, r.space_id];
+                          return { ...prev, form: { ...prev.form, space_ids: next } };
+                        })}
+                      >
+                        <span style={{ fontWeight: 700 }}>{r.name}</span>
+                        <span style={{ fontSize: 11 }}>{picked ? "Selected" : r.available ? "Free" : "Booked"}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </form>
+        )}
       </Modal>
 
       {/* Guest Directory Picker Modal */}

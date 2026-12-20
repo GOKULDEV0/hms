@@ -45,7 +45,7 @@ def _sync(db: Session):
     for bill in bills:
         active_keys.add(("pending_due", bill.id))
         _upsert(db, "pending_due", bill.id,
-                f"Pending due ₹{bill.balance_due} · {bill.booking.booking_code} ({bill.booking.guest.full_name})")
+                f"Pending due ₹{bill.balance_due:.2f} · {bill.booking.booking_code} ({bill.booking.guest.full_name})")
 
     tasks = db.query(models.HousekeepingTask).filter(
         models.HousekeepingTask.status != models.HousekeepingStatus.done
@@ -92,9 +92,9 @@ def list_notifications(
 
 
 @router.patch("/{notification_id}/read", response_model=schemas.NotificationOut)
-def mark_read(notification_id: int, db: Session = Depends(get_db), _=Depends(get_current_user)):
+def mark_read(notification_id: int, db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
     n = db.query(models.Notification).filter(models.Notification.id == notification_id).first()
-    if not n:
+    if not n or (current_user.role == models.UserRole.housekeeping and n.type == "pending_due"):
         raise HTTPException(status_code=404, detail="Notification not found")
     n.is_read = True
     db.commit()
@@ -103,9 +103,20 @@ def mark_read(notification_id: int, db: Session = Depends(get_db), _=Depends(get
 
 
 @router.post("/mark-all-read")
-def mark_all_read(db: Session = Depends(get_db), _=Depends(get_current_user)):
-    count = db.query(models.Notification).filter(models.Notification.is_read == False).update(  # noqa: E712
-        {models.Notification.is_read: True}
-    )
+def mark_all_read(db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
+    q = db.query(models.Notification).filter(models.Notification.is_read == False)  # noqa: E712
+    if current_user.role == models.UserRole.housekeeping:
+        q = q.filter(models.Notification.type != "pending_due")
+    count = q.update({models.Notification.is_read: True})
     db.commit()
     return {"marked": count}
+
+
+@router.delete("/{notification_id}")
+def delete_notification(notification_id: int, db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
+    n = db.query(models.Notification).filter(models.Notification.id == notification_id).first()
+    if not n or (current_user.role == models.UserRole.housekeeping and n.type == "pending_due"):
+        raise HTTPException(status_code=404, detail="Notification not found")
+    db.delete(n)
+    db.commit()
+    return {"ok": True}

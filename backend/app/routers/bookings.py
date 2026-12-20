@@ -58,6 +58,7 @@ def _new_booking(db: Session, *, house_id: int, guest: models.Guest, booking_typ
                  space_ids: list[int], stay_amount: float | None = None, price_per_night: float | None = None,
                  group_code: str | None = None, bill_mode: str | None = None,
                  billed_to: models.BillTo = models.BillTo.guest, own_bill: bool = True,
+                 adults: int = 1, children: int = 0, notes: str | None = None,
                  created_by: int | None = None) -> models.Booking:
     """Adds one booking (its rooms, and its bill when own_bill) to the session. Does not commit."""
     if stay_amount is not None:
@@ -80,6 +81,9 @@ def _new_booking(db: Session, *, house_id: int, guest: models.Guest, booking_typ
         stay_amount=stay_amount,
         group_code=group_code,
         bill_mode=bill_mode,
+        adults=max(adults or 1, 1),
+        children=max(children or 0, 0),
+        notes=(notes or "").strip() or None,
         status=models.BookingStatus.booked,
         created_by=created_by,
         created_at=hotel_now(),
@@ -148,6 +152,7 @@ def create_booking(
         db, house_id=payload.house_id, guest=guest, booking_type=payload.booking_type,
         check_in=payload.check_in_date, check_out=payload.check_out_date, space_ids=space_ids,
         stay_amount=payload.stay_amount, price_per_night=payload.price_per_night, billed_to=billed_to,
+        adults=payload.adults, children=payload.children, notes=payload.notes,
         created_by=current_user.id,
     )
     db.commit()
@@ -211,7 +216,7 @@ def create_group_booking(
             check_in=payload.check_in_date, check_out=payload.check_out_date, space_ids=[r.space_id],
             stay_amount=r.stay_amount, group_code=group_code, bill_mode=payload.bill_mode,
             billed_to=payload.billed_to, own_bill=(not unified or i == 0),
-            created_by=current_user.id,
+            notes=payload.notes, created_by=current_user.id,
         ))
 
     if unified:
@@ -228,6 +233,7 @@ def create_group_booking(
 def _with_details(booking: models.Booking) -> models.Booking:
     """Attach guest name and room names for display (not stored columns)."""
     booking.guest_name = booking.guest.full_name if booking.guest else None
+    booking.house_name = booking.house.name if booking.house else None
     booking.room_names = [bs.space.name for bs in booking.spaces if bs.space]
     booking.room_ids = [bs.space_id for bs in booking.spaces]
     return booking
@@ -243,6 +249,7 @@ def list_bookings(house_id: int | None = None, db: Session = Depends(get_db), _=
 
 @router.get("/availability")
 def room_availability(house_id: int, check_in: date, check_out: date,
+                      exclude_booking_id: int | None = None,
                       db: Session = Depends(get_db), _=Depends(get_current_user)):
     """Rooms of a house with whether each is free for the given stay dates."""
     house = db.query(models.House).filter(models.House.id == house_id).first()
@@ -251,11 +258,11 @@ def room_availability(house_id: int, check_in: date, check_out: date,
     if check_out <= check_in:
         raise HTTPException(status_code=400, detail="Check-out date must be after check-in date")
 
-    overlapping = _active_bookings_overlapping(db, house_id, check_in, check_out)
+    overlapping = _active_bookings_overlapping(db, house_id, check_in, check_out, exclude_booking_id=exclude_booking_id)
     whole_house = next((b for b in overlapping if b.booking_type == models.BookingType.whole_house), None)
 
     result = []
-    for room in [s for s in house.spaces if s.kind == models.SpaceKind.room]:
+    for room in [s for s in house.spaces if s.kind == models.SpaceKind.room and s.is_bookable]:
         blocker = whole_house
         if blocker is None:
             for b in overlapping:
@@ -281,6 +288,160 @@ def get_booking(booking_id: int, db: Session = Depends(get_db), _=Depends(get_cu
     return _with_details(booking)
 
 
+@router.put("/{booking_id}", response_model=schemas.BookingOut)
+def update_booking(
+    booking_id: int,
+    payload: schemas.BookingUpdate,
+    db: Session = Depends(get_db),
+    _=Depends(_FRONT_DESK_ROLES),
+):
+    booking = db.query(models.Booking).filter(models.Booking.id == booking_id).first()
+    if not booking:
+        raise HTTPException(status_code=404, detail="Booking not found")
+    if booking.status == models.BookingStatus.cancelled:
+        raise HTTPException(status_code=400, detail="Cannot edit a cancelled booking")
+
+    fields = payload.model_fields_set
+    new_check_in = payload.check_in_date if "check_in_date" in fields and payload.check_in_date is not None else booking.check_in_date
+    new_check_out = payload.check_out_date if "check_out_date" in fields and payload.check_out_date is not None else booking.check_out_date
+    if new_check_out <= new_check_in:
+        raise HTTPException(status_code=400, detail="Check-out date must be after check-in date")
+
+    new_type = payload.booking_type if "booking_type" in fields and payload.booking_type is not None else booking.booking_type
+    current_space_ids = [bs.space_id for bs in booking.spaces]
+    house = booking.house
+    bookable_room_ids = [s.id for s in house.spaces if s.kind == models.SpaceKind.room and s.is_bookable]
+
+    if new_type == models.BookingType.whole_house:
+        new_space_ids = bookable_room_ids
+    elif "space_ids" in fields and payload.space_ids is not None:
+        if not payload.space_ids:
+            raise HTTPException(status_code=400, detail="Select at least one room")
+        valid_ids = set(bookable_room_ids)
+        for sid in payload.space_ids:
+            if sid not in valid_ids:
+                raise HTTPException(status_code=400, detail=f"Room {sid} is not a bookable room in this house")
+        new_space_ids = list(dict.fromkeys(payload.space_ids))
+    else:
+        new_space_ids = current_space_ids
+
+    if booking.status in (models.BookingStatus.booked, models.BookingStatus.checked_in):
+        overlapping = _active_bookings_overlapping(
+            db, booking.house_id, new_check_in, new_check_out, exclude_booking_id=booking.id
+        )
+        if new_type == models.BookingType.whole_house and overlapping:
+            raise HTTPException(status_code=409, detail="This house already has another booking in that date range")
+        for b in overlapping:
+            if b.booking_type == models.BookingType.whole_house:
+                raise HTTPException(status_code=409, detail="The whole house is already booked for that date range")
+            taken = {bs.space_id for bs in b.spaces}
+            if taken.intersection(new_space_ids):
+                raise HTTPException(status_code=409, detail="One or more selected rooms are already booked for that date range")
+
+    if "guest_id" in fields and payload.guest_id is not None:
+        guest = db.query(models.Guest).filter(models.Guest.id == payload.guest_id).first()
+        if not guest:
+            raise HTTPException(status_code=404, detail="Guest not found")
+        bill = bill_for_booking(db, booking)
+        if bill and bill.billed_to == models.BillTo.company and not guest.company_id and not bill.is_group_bill:
+            raise HTTPException(status_code=400, detail=f"{guest.full_name} has no company on file for a company-billed stay")
+        booking.guest_id = payload.guest_id
+
+    booking.check_in_date = new_check_in
+    booking.check_out_date = new_check_out
+    booking.booking_type = new_type
+
+    if "stay_amount" in fields:
+        if payload.stay_amount is not None and payload.stay_amount < 0:
+            raise HTTPException(status_code=400, detail="Stay amount cannot be negative")
+        booking.stay_amount = round(payload.stay_amount, 2) if payload.stay_amount is not None else None
+        if booking.stay_amount is not None:
+            nights = max((new_check_out - new_check_in).days, 1)
+            booking.price_per_night = round(booking.stay_amount / nights, 2)
+    elif "price_per_night" in fields:
+        if payload.price_per_night is not None and payload.price_per_night < 0:
+            raise HTTPException(status_code=400, detail="Price per night cannot be negative")
+        booking.price_per_night = round(payload.price_per_night, 2) if payload.price_per_night is not None else None
+        if booking.price_per_night is not None:
+            nights = max((new_check_out - new_check_in).days, 1)
+            booking.stay_amount = round(booking.price_per_night * nights, 2)
+
+    if "adults" in fields and payload.adults is not None:
+        if payload.adults < 1:
+            raise HTTPException(status_code=400, detail="Adults must be at least 1")
+        booking.adults = payload.adults
+    if "children" in fields and payload.children is not None:
+        if payload.children < 0:
+            raise HTTPException(status_code=400, detail="Children cannot be negative")
+        booking.children = payload.children
+    if "notes" in fields:
+        booking.notes = (payload.notes or "").strip() or None
+
+    if set(new_space_ids) != set(current_space_ids):
+        db.query(models.BookingSpace).filter(models.BookingSpace.booking_id == booking.id).delete(synchronize_session=False)
+        for sid in new_space_ids:
+            db.add(models.BookingSpace(booking_id=booking.id, space_id=sid))
+
+    db.flush()
+    db.refresh(booking)
+
+    bill = bill_for_booking(db, booking)
+    if bill:
+        recompute_bill(db, bill, bill.booking)
+
+    db.commit()
+    db.refresh(booking)
+    return _with_details(booking)
+
+
+@router.delete("/{booking_id}")
+def delete_booking(
+    booking_id: int,
+    force: bool = False,
+    db: Session = Depends(get_db),
+    _=Depends(require_roles("admin", "manager")),
+):
+    booking = db.query(models.Booking).filter(models.Booking.id == booking_id).first()
+    if not booking:
+        raise HTTPException(status_code=404, detail="Booking not found")
+    if booking.status != models.BookingStatus.cancelled and not force:
+        raise HTTPException(
+            status_code=400,
+            detail="Cancel this booking before deleting it, or pass force=true.",
+        )
+    db.query(models.GuestFeedback).filter(models.GuestFeedback.booking_id == booking.id).delete(synchronize_session=False)
+    db.query(models.ServiceLog).filter(models.ServiceLog.booking_id == booking.id).delete(synchronize_session=False)
+    db.query(models.BookingSpace).filter(models.BookingSpace.booking_id == booking.id).delete(synchronize_session=False)
+    for order in db.query(models.RestaurantOrder).filter(models.RestaurantOrder.booking_id == booking.id).all():
+        db.query(models.RestaurantOrderItem).filter(models.RestaurantOrderItem.order_id == order.id).delete(synchronize_session=False)
+        db.delete(order)
+    group_code = booking.group_code
+    is_unified = booking.bill_mode == "unified"
+    if booking.bill:
+        # If deleting the primary booking of a unified group, reassign the bill to another member if one exists.
+        other = None
+        if group_code and is_unified:
+            other = db.query(models.Booking).filter(
+                models.Booking.group_code == group_code,
+                models.Booking.id != booking.id,
+            ).first()
+        if other:
+            booking.bill.booking_id = other.id
+            db.flush()
+            recompute_bill(db, booking.bill, other)
+        else:
+            db.query(models.Payment).filter(models.Payment.bill_id == booking.bill.id).delete(synchronize_session=False)
+            db.delete(booking.bill)
+    elif group_code and is_unified:
+        bill = bill_for_booking(db, booking)
+        if bill and bill.booking_id != booking.id:
+            db.flush()
+            recompute_bill(db, bill, bill.booking)
+    db.delete(booking)
+    db.commit()
+    return {"ok": True}
+
+
 @router.post("/{booking_id}/check-in", response_model=schemas.BookingOut)
 def check_in(booking_id: int, db: Session = Depends(get_db), _=Depends(_FRONT_DESK_ROLES)):
     booking = db.query(models.Booking).filter(models.Booking.id == booking_id).first()
@@ -288,6 +449,23 @@ def check_in(booking_id: int, db: Session = Depends(get_db), _=Depends(_FRONT_DE
         raise HTTPException(status_code=404, detail="Booking not found")
     if booking.status != models.BookingStatus.booked:
         raise HTTPException(status_code=400, detail=f"Cannot check in a booking with status {booking.status.value}")
+    my_spaces = {bs.space_id for bs in booking.spaces}
+    if my_spaces:
+        occupied_elsewhere = (
+            db.query(models.Booking)
+            .join(models.BookingSpace, models.BookingSpace.booking_id == models.Booking.id)
+            .filter(
+                models.Booking.id != booking.id,
+                models.Booking.status == models.BookingStatus.checked_in,
+                models.BookingSpace.space_id.in_(my_spaces),
+            )
+            .first()
+        )
+        if occupied_elsewhere:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Room is still occupied by {occupied_elsewhere.guest.full_name} ({occupied_elsewhere.booking_code}). Check them out first.",
+            )
     booking.status = models.BookingStatus.checked_in
     booking.actual_check_in = hotel_now()
     db.commit()
@@ -298,8 +476,18 @@ def check_in(booking_id: int, db: Session = Depends(get_db), _=Depends(_FRONT_DE
 def _auto_create_cleaning_tasks(db: Session, booking: models.Booking):
     """After checkout, queue a pending cleaning task for each booked room that has the
     'Checkout housekeeping' service set (and for the house's shared halls/bathrooms on a
-    whole-house stay), skipping any space that already has an active (not-done) task."""
-    if booking.booking_type == models.BookingType.whole_house:
+    whole-house stay or once all rooms in a group stay have checked out), skipping any space
+    that already has an active (not-done) task."""
+    include_shared = booking.booking_type == models.BookingType.whole_house
+    if not include_shared and booking.group_code:
+        still_active = db.query(models.Booking).filter(
+            models.Booking.group_code == booking.group_code,
+            models.Booking.id != booking.id,
+            models.Booking.status.in_([models.BookingStatus.booked, models.BookingStatus.checked_in]),
+        ).count()
+        include_shared = still_active == 0
+
+    if include_shared:
         spaces = db.query(models.Space).filter(models.Space.house_id == booking.house_id).all()
     else:
         spaces = [bs.space for bs in booking.spaces if bs.space is not None]
@@ -354,8 +542,19 @@ def cancel_booking(booking_id: int, db: Session = Depends(get_db), _=Depends(_FR
     bill = bill_for_booking(db, booking)
     if bill:
         if booking.group_code and booking.bill_mode == "unified":
-            recompute_bill(db, bill, bill.booking)
-            apply_company_discount(db, bill, bill.booking)
+            live_members = db.query(models.Booking).filter(
+                models.Booking.group_code == booking.group_code,
+                models.Booking.status != models.BookingStatus.cancelled,
+            ).count()
+            if live_members == 0:
+                bill.room_charges = 0
+                bill.extra_charges = 0
+                bill.restaurant_charges = 0
+                bill.discount_amount = 0
+                recompute_bill(db, bill, bill.booking, refresh_room_charges=False)
+            else:
+                recompute_bill(db, bill, bill.booking)
+                apply_company_discount(db, bill, bill.booking)
         else:
             bill.room_charges = 0
             bill.extra_charges = 0
@@ -365,6 +564,72 @@ def cancel_booking(booking_id: int, db: Session = Depends(get_db), _=Depends(_FR
     db.commit()
     db.refresh(booking)
     return _with_details(booking)
+
+
+@router.post("/group/{group_code}/check-in", response_model=list[schemas.BookingOut])
+def group_check_in(group_code: str, db: Session = Depends(get_db), _=Depends(_FRONT_DESK_ROLES)):
+    members = db.query(models.Booking).filter(models.Booking.group_code == group_code).all()
+    if not members:
+        raise HTTPException(status_code=404, detail="Group booking not found")
+    now = hotel_now()
+    for b in members:
+        if b.status == models.BookingStatus.booked:
+            b.status = models.BookingStatus.checked_in
+            b.actual_check_in = now
+    db.commit()
+    return [_with_details(b) for b in members]
+
+
+@router.post("/group/{group_code}/check-out", response_model=list[schemas.BookingOut])
+def group_check_out(group_code: str, db: Session = Depends(get_db), _=Depends(_FRONT_DESK_ROLES)):
+    members = db.query(models.Booking).filter(models.Booking.group_code == group_code).all()
+    if not members:
+        raise HTTPException(status_code=404, detail="Group booking not found")
+    now = hotel_now()
+    for b in members:
+        if b.status == models.BookingStatus.checked_in:
+            b.status = models.BookingStatus.checked_out
+            b.actual_check_out = now
+            db.flush()
+            _auto_create_cleaning_tasks(db, b)
+    db.commit()
+    return [_with_details(b) for b in members]
+
+
+@router.post("/group/{group_code}/cancel", response_model=list[schemas.BookingOut])
+def group_cancel(group_code: str, db: Session = Depends(get_db), _=Depends(_FRONT_DESK_ROLES)):
+    members = db.query(models.Booking).filter(models.Booking.group_code == group_code).all()
+    if not members:
+        raise HTTPException(status_code=404, detail="Group booking not found")
+    for b in members:
+        if b.status == models.BookingStatus.checked_in:
+            raise HTTPException(status_code=400, detail="Check out checked-in guests before cancelling the group")
+        if b.status == models.BookingStatus.booked:
+            b.status = models.BookingStatus.cancelled
+            db.query(models.ServiceLog).filter(models.ServiceLog.booking_id == b.id).delete(synchronize_session=False)
+            bill = bill_for_booking(db, b)
+            if bill and not (b.group_code and b.bill_mode == "unified"):
+                bill.room_charges = 0
+                bill.extra_charges = 0
+                bill.restaurant_charges = 0
+                bill.discount_amount = 0
+                recompute_bill(db, bill, b, refresh_room_charges=False)
+    db.flush()
+    primary = next((b for b in members if b.bill), None)
+    if primary and primary.bill_mode == "unified":
+        bill = primary.bill
+        live = sum(1 for m in members if m.status != models.BookingStatus.cancelled)
+        if live == 0:
+            bill.room_charges = 0
+            bill.extra_charges = 0
+            bill.restaurant_charges = 0
+            bill.discount_amount = 0
+            recompute_bill(db, bill, primary, refresh_room_charges=False)
+        else:
+            recompute_bill(db, bill, primary)
+            apply_company_discount(db, bill, primary)
+    db.commit()
+    return [_with_details(b) for b in members]
 
 
 @router.get("/status-board/{house_id}")

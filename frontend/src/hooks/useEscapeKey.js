@@ -1,14 +1,31 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 
-// Calls onClose when the Escape key is pressed. Pass enabled=false while a
-// nested popup is on top, so Escape only closes the innermost one.
+// Stack of active Escape listeners so pressing Escape only closes the topmost overlay.
+const _stack = [];
+let _bound = false;
+
+function _onKeyDown(e) {
+  if (e.key !== "Escape") return;
+  if (_stack.length === 0) return;
+  const top = _stack[_stack.length - 1];
+  top.ref.current?.();
+}
+
 export default function useEscapeKey(onClose, enabled = true) {
+  const ref = useRef(onClose);
+  ref.current = onClose;
+
   useEffect(() => {
     if (!enabled) return undefined;
-    function handle(e) {
-      if (e.key === "Escape") onClose();
+    if (!_bound) {
+      window.addEventListener("keydown", _onKeyDown);
+      _bound = true;
     }
-    window.addEventListener("keydown", handle);
-    return () => window.removeEventListener("keydown", handle);
-  }, [onClose, enabled]);
+    const entry = { ref };
+    _stack.push(entry);
+    return () => {
+      const idx = _stack.indexOf(entry);
+      if (idx !== -1) _stack.splice(idx, 1);
+    };
+  }, [enabled]);
 }

@@ -96,13 +96,42 @@ def create_house(
     db: Session = Depends(get_db),
     _: models.User = Depends(require_roles("admin", "manager")),
 ):
+    if not (payload.name or "").strip():
+        raise HTTPException(status_code=400, detail="House name is required")
     data = payload.model_dump()
+    data["name"] = data["name"].strip()
     spaces_payload = data.pop("spaces", None) or []
     house = models.House(**data)
     db.add(house)
     db.flush()
     for space_data in spaces_payload:
+        if not (space_data.get("name") or "").strip():
+            raise HTTPException(status_code=400, detail="Space name is required")
+        space_data["name"] = space_data["name"].strip()
         _create_space(db, house.id, space_data)
+    db.commit()
+    db.refresh(house)
+    return house
+
+
+@router.put("/{house_id}", response_model=schemas.HouseOut)
+def update_house(
+    house_id: int,
+    payload: schemas.HouseUpdate,
+    db: Session = Depends(get_db),
+    _: models.User = Depends(require_roles("admin", "manager")),
+):
+    house = db.query(models.House).filter(models.House.id == house_id).first()
+    if not house:
+        raise HTTPException(status_code=404, detail="House not found")
+    data = payload.model_dump(exclude_unset=True)
+    if "name" in data:
+        name = (data["name"] or "").strip()
+        if not name:
+            raise HTTPException(status_code=400, detail="House name cannot be blank")
+        data["name"] = name
+    for key, value in data.items():
+        setattr(house, key, value)
     db.commit()
     db.refresh(house)
     return house
@@ -166,7 +195,11 @@ def add_space(
     house = db.query(models.House).filter(models.House.id == house_id).first()
     if not house:
         raise HTTPException(status_code=404, detail="House not found")
-    space = _create_space(db, house_id, payload.model_dump())
+    if not (payload.name or "").strip():
+        raise HTTPException(status_code=400, detail="Space name is required")
+    data = payload.model_dump()
+    data["name"] = data["name"].strip()
+    space = _create_space(db, house_id, data)
     db.commit()
     db.refresh(space)
     return space
@@ -174,6 +207,9 @@ def add_space(
 
 @router.get("/{house_id}/spaces", response_model=list[schemas.SpaceOut])
 def list_spaces(house_id: int, db: Session = Depends(get_db), _=Depends(get_current_user)):
+    house = db.query(models.House).filter(models.House.id == house_id).first()
+    if not house:
+        raise HTTPException(status_code=404, detail="House not found")
     return db.query(models.Space).filter(models.Space.house_id == house_id).all()
 
 
@@ -189,10 +225,20 @@ def update_space(
         raise HTTPException(status_code=404, detail="Space not found")
 
     data = payload.model_dump(exclude_unset=True)
+    if "name" in data:
+        name = (data["name"] or "").strip()
+        if not name:
+            raise HTTPException(status_code=400, detail="Space name cannot be blank")
+        data["name"] = name
     bathroom_name = data.pop("bathroom_name", None)
     if "service_types" in data:
-        data["service_types"] = _join_services(data["service_types"])
+        target_kind = data.get("kind", space.kind)
+        data["service_types"] = _join_services(data["service_types"]) if target_kind == models.SpaceKind.room else None
     for key, value in data.items():
+        if key == "kind" and value is None:
+            continue
+        if key == "is_bookable" and value is None:
+            continue
         setattr(space, key, value)
 
     if space.kind == models.SpaceKind.room and ("bathroom_type" in data or bathroom_name is not None):
@@ -215,12 +261,19 @@ def update_space(
 @router.delete("/spaces/{space_id}")
 def delete_space(
     space_id: int,
+    force: bool = False,
     db: Session = Depends(get_db),
     _: models.User = Depends(require_roles("admin", "manager")),
 ):
     space = db.query(models.Space).filter(models.Space.id == space_id).first()
     if not space:
         raise HTTPException(status_code=404, detail="Space not found")
+    booking_count = db.query(models.BookingSpace).filter(models.BookingSpace.space_id == space_id).count()
+    if booking_count > 0 and not force:
+        raise HTTPException(
+            status_code=400,
+            detail=f"This space has {booking_count} booking link(s) on record. Pass force=true to delete it anyway.",
+        )
     old_bath = (
         db.query(models.Space).filter(models.Space.id == space.parent_space_id).first()
         if space.parent_space_id else None

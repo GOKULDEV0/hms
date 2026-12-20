@@ -1,20 +1,27 @@
 import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
   AlertTriangle,
   CheckCircle2,
   CreditCard,
   IndianRupee,
+  Pencil,
   Printer,
   Receipt,
   Search,
+  Trash2,
   Wallet,
 } from "lucide-react";
 import client from "../api/client";
+import { useAuth } from "../context/AuthContext";
 import StatusBadge from "../components/StatusBadge";
 import PageTitle from "../components/PageTitle";
 import CustomDropdown from "../components/CustomDropdown";
 import Drawer from "../components/Drawer";
+import Modal from "../components/Modal";
+import ConfirmDialog from "../components/ConfirmDialog";
 import EmptyState from "../components/EmptyState";
+import { toastSuccess } from "../components/ErrorToast";
 import { escapeHtml, money } from "../utils/format";
 import { errorMessage } from "../utils/errors";
 
@@ -39,7 +46,11 @@ function modeLabel(value) {
 }
 
 export default function Billing() {
+  const { user } = useAuth();
+  const canEditPayments = ["admin", "manager"].includes(user?.role);
+  const [searchParams] = useSearchParams();
   const [bills, setBills] = useState([]);
+  const [settings, setSettings] = useState(null);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState("all");
   const [search, setSearch] = useState("");
@@ -48,7 +59,9 @@ export default function Billing() {
   const [drawerTab, setDrawerTab] = useState("folio");
   const [roomService, setRoomService] = useState([]);
   const [editForm, setEditForm] = useState(null);
-  const [payForm, setPayForm] = useState({ amount: "", mode: "cash", reference: "" });
+  const [payForm, setPayForm] = useState({ amount: "", mode: "cash", reference: "", notes: "" });
+  const [editingPayment, setEditingPayment] = useState(null); // { id, amount, mode, reference, notes }
+  const [deletePaymentTarget, setDeletePaymentTarget] = useState(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [drawerError, setDrawerError] = useState("");
@@ -58,6 +71,11 @@ export default function Billing() {
     try {
       const res = await client.get("/api/bills");
       setBills(res.data);
+      const paramBooking = searchParams.get("booking");
+      if (paramBooking && !selectedRow) {
+        const match = res.data.find((b) => String(b.booking_id) === String(paramBooking));
+        if (match) openBill(match);
+      }
     } catch (err) {
       setError(errorMessage(err, "Could not load bills"));
     } finally {
@@ -65,7 +83,10 @@ export default function Billing() {
     }
   }
 
-  useEffect(() => { loadBills(); }, []);
+  useEffect(() => {
+    loadBills();
+    client.get("/api/settings").then((r) => setSettings(r.data)).catch(() => {});
+  }, []);
 
   const kpis = useMemo(() => {
     const totalBilled = bills.reduce((s, b) => s + Number(b.total_amount || 0), 0);
@@ -118,18 +139,40 @@ export default function Billing() {
   async function saveCharges() {
     if (!selectedRow || !detail) return;
     setDrawerError("");
+    const room = Number(editForm.room_charges) || 0;
+    const extra = Number(editForm.extra_charges) || 0;
+    const tax = Number(editForm.tax_percent) || 0;
+    const discount = Number(editForm.discount_amount) || 0;
+    const advance = Number(editForm.advance_paid) || 0;
+    if (room < 0 || extra < 0 || discount < 0 || advance < 0) {
+      setDrawerError("Amounts cannot be negative");
+      return;
+    }
+    if (tax < 0 || tax > 100) {
+      setDrawerError("Tax % must be between 0 and 100");
+      return;
+    }
     setSaving(true);
     try {
       const res = await client.put(`/api/bills/booking/${selectedRow.booking_id}`, {
-        ...(detail.is_group_bill ? {} : { room_charges: Number(editForm.room_charges) || 0 }),
-        extra_charges: Number(editForm.extra_charges) || 0,
-        tax_percent: Number(editForm.tax_percent) || 0,
-        discount_amount: Number(editForm.discount_amount) || 0,
-        advance_paid: Number(editForm.advance_paid) || 0,
+        ...(detail.is_group_bill ? {} : { room_charges: room }),
+        extra_charges: extra,
+        tax_percent: tax,
+        discount_amount: discount,
+        advance_paid: advance,
         billed_to: editForm.billed_to,
       });
       setDetail(res.data);
+      setEditForm({
+        room_charges: res.data.room_charges,
+        extra_charges: res.data.extra_charges,
+        tax_percent: res.data.tax_percent,
+        discount_amount: res.data.discount_amount,
+        advance_paid: res.data.advance_paid,
+        billed_to: res.data.billed_to,
+      });
       setPayForm((p) => ({ ...p, amount: res.data.balance_due > 0 ? String(res.data.balance_due) : "" }));
+      toastSuccess("Charges updated");
       loadBills();
     } catch (err) {
       setDrawerError(errorMessage(err, "Could not update charges"));
@@ -153,12 +196,60 @@ export default function Billing() {
         amount: amt,
         mode: payForm.mode,
         reference: payForm.reference || null,
+        notes: payForm.notes || null,
       });
       setDetail(res.data);
-      setPayForm({ amount: res.data.balance_due > 0 ? String(res.data.balance_due) : "", mode: "cash", reference: "" });
+      setPayForm({ amount: res.data.balance_due > 0 ? String(res.data.balance_due) : "", mode: "cash", reference: "", notes: "" });
+      toastSuccess("Payment recorded");
       loadBills();
     } catch (err) {
       setDrawerError(errorMessage(err, "Could not add payment"));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function saveEditedPayment(e) {
+    e.preventDefault();
+    if (!editingPayment) return;
+    const amt = Number(editingPayment.amount);
+    if (!amt || amt <= 0) {
+      setDrawerError("Payment amount must be greater than zero");
+      return;
+    }
+    setSaving(true);
+    setDrawerError("");
+    try {
+      const res = await client.put(`/api/bills/payments/${editingPayment.id}`, {
+        amount: amt,
+        mode: editingPayment.mode,
+        reference: editingPayment.reference || null,
+        notes: editingPayment.notes || null,
+      });
+      setDetail(res.data);
+      setEditingPayment(null);
+      toastSuccess("Payment updated");
+      loadBills();
+    } catch (err) {
+      setDrawerError(errorMessage(err, "Could not update payment"));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function confirmDeletePayment() {
+    if (!deletePaymentTarget) return;
+    setSaving(true);
+    setDrawerError("");
+    try {
+      const res = await client.delete(`/api/bills/payments/${deletePaymentTarget.id}`);
+      setDetail(res.data);
+      setDeletePaymentTarget(null);
+      toastSuccess("Payment deleted");
+      loadBills();
+    } catch (err) {
+      setDeletePaymentTarget(null);
+      setDrawerError(errorMessage(err, "Could not delete payment"));
     } finally {
       setSaving(false);
     }
@@ -191,8 +282,14 @@ th{color:#667b7e;font-weight:700;font-size:11px;text-transform:uppercase}
 .foot{margin-top:28px;color:#667b7e;font-size:12px;text-align:center}
 </style></head><body>
 <div class="head">
-  <div><div class="brand">Rockfort HMS</div><div style="font-weight:700;margin-top:2px">${escapeHtml(row.house_name)}</div><div class="muted">Guest Tax Invoice</div></div>
-  <div style="text-align:right"><div style="font-weight:800;font-size:15px">INVOICE</div><div class="muted">${escapeHtml(row.booking_code)}</div><div class="muted">Issued ${escapeHtml(new Date().toLocaleDateString("en-IN"))}</div></div>
+  <div>
+    <div class="brand">${escapeHtml(settings?.hotel_name || "Rockfort HMS")}</div>
+    <div style="font-weight:700;margin-top:2px">${escapeHtml(row.house_name)}</div>
+    ${settings?.address ? `<div class="muted">${escapeHtml(settings.address)}</div>` : ""}
+    ${settings?.phone || settings?.email ? `<div class="muted">${escapeHtml([settings?.phone, settings?.email].filter(Boolean).join(" · "))}</div>` : ""}
+    ${settings?.gstin ? `<div class="muted">GSTIN: ${escapeHtml(settings.gstin)}</div>` : ""}
+  </div>
+  <div style="text-align:right"><div style="font-weight:800;font-size:15px">TAX INVOICE</div><div class="muted">${escapeHtml(row.booking_code)}</div><div class="muted">Issued ${escapeHtml(new Date().toLocaleDateString("en-IN"))}</div></div>
 </div>
 <div class="grid">
   <div><div class="muted">BILLED TO</div><div style="font-weight:600;margin-top:2px">${escapeHtml(billedTo)}</div></div>
@@ -204,8 +301,8 @@ th{color:#667b7e;font-weight:700;font-size:11px;text-transform:uppercase}
     ${roomLine}
     <tr><td>Extra charges</td><td class="num">—</td><td class="num">—</td><td class="num">${escapeHtml(money(bill.extra_charges))}</td></tr>
     <tr><td>Room service (restaurant)</td><td class="num">—</td><td class="num">—</td><td class="num">${escapeHtml(money(bill.restaurant_charges))}</td></tr>
-    <tr><td>Tax (${Number(bill.tax_percent || 0)}%)</td><td></td><td></td><td class="num">${escapeHtml(money(bill.tax_amount))}</td></tr>
     <tr><td>Discount</td><td></td><td></td><td class="num">- ${escapeHtml(money(bill.discount_amount))}</td></tr>
+    <tr><td>Tax (${Number(bill.tax_percent || 0)}%)</td><td></td><td></td><td class="num">${escapeHtml(money(bill.tax_amount))}</td></tr>
     <tr class="total"><td>Total Amount</td><td></td><td></td><td class="num">${escapeHtml(money(bill.total_amount))}</td></tr>
   </tbody>
 </table>
@@ -220,7 +317,7 @@ th{color:#667b7e;font-weight:700;font-size:11px;text-transform:uppercase}
     <tr class="total"><td>Balance Due</td><td class="num">${escapeHtml(money(bill.balance_due))}</td></tr>
   </tbody>
 </table>
-<div class="foot">Thank you for staying with us · Rockfort HMS</div>
+<div class="foot">${escapeHtml(settings?.invoice_footer || `Thank you for staying with us · ${settings?.hotel_name || "Rockfort HMS"}`)}</div>
 </body></html>`;
     const w = window.open("", "_blank", "width=820,height=900");
     if (!w) {
@@ -531,6 +628,14 @@ th{color:#667b7e;font-weight:700;font-size:11px;text-transform:uppercase}
                     onChange={(e) => setPayForm({ ...payForm, reference: e.target.value })}
                   />
                 </div>
+                <div className="ui-field span-2">
+                  <label>Notes (optional)</label>
+                  <input
+                    placeholder="Split details or remark"
+                    value={payForm.notes || ""}
+                    onChange={(e) => setPayForm({ ...payForm, notes: e.target.value })}
+                  />
+                </div>
                 <div className="ui-field span-2" style={{ alignItems: "flex-end" }}>
                   <button type="submit" disabled={saving}>{saving ? "Recording…" : "Add Payment"}</button>
                 </div>
@@ -540,19 +645,40 @@ th{color:#667b7e;font-weight:700;font-size:11px;text-transform:uppercase}
             <div className="ui-card">
               <table className="ui-table">
                 <thead>
-                  <tr><th>Date</th><th>Mode</th><th>Reference</th><th className="num">Amount</th></tr>
+                  <tr><th>Date</th><th>Mode</th><th>Reference</th><th className="num">Amount</th>{canEditPayments && <th className="actions">Actions</th>}</tr>
                 </thead>
                 <tbody>
                   {detail.payments.map((p) => (
                     <tr key={p.id}>
-                      <td>{new Date(p.paid_at).toLocaleString()}</td>
+                      <td>{new Date(p.paid_at).toLocaleString("en-IN")}</td>
                       <td>{modeLabel(p.mode)}</td>
-                      <td className="muted">{p.reference || "—"}</td>
+                      <td className="muted">{[p.reference, p.notes].filter(Boolean).join(" · ") || "—"}</td>
                       <td className="num" style={{ fontWeight: 700, color: "var(--success-fg)" }}>{money(p.amount)}</td>
+                      {canEditPayments && (
+                        <td className="actions">
+                          <div className="ui-row-actions">
+                            <button
+                              type="button"
+                              className="ui-btn-sm ui-btn-ghost"
+                              onClick={() => setEditingPayment({ id: p.id, amount: String(p.amount), mode: p.mode, reference: p.reference || "", notes: p.notes || "" })}
+                            >
+                              <Pencil size={12} /> Edit
+                            </button>
+                            <button
+                              type="button"
+                              className="ui-btn-sm ui-btn-ghost"
+                              style={{ color: "var(--danger-solid)" }}
+                              onClick={() => setDeletePaymentTarget(p)}
+                            >
+                              <Trash2 size={12} />
+                            </button>
+                          </div>
+                        </td>
+                      )}
                     </tr>
                   ))}
                   {detail.payments.length === 0 && (
-                    <tr><td colSpan={4} className="muted" style={{ textAlign: "center", padding: 20 }}>No payments recorded yet.</td></tr>
+                    <tr><td colSpan={canEditPayments ? 5 : 4} className="muted" style={{ textAlign: "center", padding: 20 }}>No payments recorded yet.</td></tr>
                   )}
                 </tbody>
               </table>
@@ -582,6 +708,51 @@ th{color:#667b7e;font-weight:700;font-size:11px;text-transform:uppercase}
           </div>
         )}
       </Drawer>
+
+      <Modal
+        open={Boolean(editingPayment)}
+        onClose={() => setEditingPayment(null)}
+        title="Edit Payment"
+        size="sm"
+        footer={
+          <>
+            <button type="button" className="ui-btn-ghost" onClick={() => setEditingPayment(null)}>Cancel</button>
+            <button type="submit" form="edit-payment-form" disabled={saving}>Save Payment</button>
+          </>
+        }
+      >
+        {editingPayment && (
+          <form id="edit-payment-form" onSubmit={saveEditedPayment} className="ui-form-grid">
+            <div className="ui-field">
+              <label>Amount</label>
+              <input type="number" min="0.01" step="0.01" value={editingPayment.amount} onChange={(e) => setEditingPayment({ ...editingPayment, amount: e.target.value })} />
+            </div>
+            <div className="ui-field">
+              <label>Mode</label>
+              <CustomDropdown value={editingPayment.mode} allowCustom={false} options={PAYMENT_MODE_OPTIONS} onChange={(v) => setEditingPayment({ ...editingPayment, mode: v })} />
+            </div>
+            <div className="ui-field span-2">
+              <label>Reference</label>
+              <input value={editingPayment.reference} onChange={(e) => setEditingPayment({ ...editingPayment, reference: e.target.value })} />
+            </div>
+            <div className="ui-field span-2">
+              <label>Notes</label>
+              <input value={editingPayment.notes} onChange={(e) => setEditingPayment({ ...editingPayment, notes: e.target.value })} />
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      <ConfirmDialog
+        open={Boolean(deletePaymentTarget)}
+        title="Delete / Void Payment"
+        message={`Delete payment of ${money(deletePaymentTarget?.amount)} (${deletePaymentTarget ? modeLabel(deletePaymentTarget.mode) : ""})? The balance due will be recalculated.`}
+        confirmLabel="Delete"
+        danger
+        busy={saving}
+        onConfirm={confirmDeletePayment}
+        onCancel={() => setDeletePaymentTarget(null)}
+      />
     </div>
   );
 }

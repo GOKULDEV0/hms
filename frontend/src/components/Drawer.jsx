@@ -14,9 +14,7 @@ export default function Drawer({
   wide = false,
   children,
 }) {
-  useEscapeKey(() => {
-    if (open) onClose?.();
-  });
+  useEscapeKey(() => onClose?.(), Boolean(open));
 
   if (!open) return null;
 

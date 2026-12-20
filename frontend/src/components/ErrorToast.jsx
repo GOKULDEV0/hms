@@ -1,31 +1,56 @@
 import { useEffect, useState } from "react";
-import { AlertCircle, X } from "lucide-react";
+import { AlertCircle, CheckCircle2, X } from "lucide-react";
 import { errorMessage } from "../utils/errors";
 
-// Shows a dismissable message for failures that no page caught itself.
+export function notifyToast(text, kind = "error") {
+  window.dispatchEvent(new CustomEvent("hms-toast", { detail: { text, kind } }));
+}
+
+export function toastError(err, fallback = "Something went wrong") {
+  notifyToast(typeof err === "string" ? err : errorMessage(err, fallback), "error");
+}
+
+export function toastSuccess(text) {
+  notifyToast(text, "success");
+}
+
+// Shows a dismissable message for failures and quick confirmations.
 export default function ErrorToast() {
-  const [message, setMessage] = useState("");
+  const [toast, setToast] = useState(null); // { text, kind }
 
   useEffect(() => {
     function onRejection(event) {
-      setMessage(errorMessage(event.reason, "An unexpected error happened"));
+      setToast({ text: errorMessage(event.reason, "An unexpected error happened"), kind: "error" });
+    }
+    function onCustom(event) {
+      const { text, kind } = event.detail || {};
+      if (text) setToast({ text, kind: kind || "error" });
     }
     window.addEventListener("unhandledrejection", onRejection);
-    return () => window.removeEventListener("unhandledrejection", onRejection);
+    window.addEventListener("hms-toast", onCustom);
+    return () => {
+      window.removeEventListener("unhandledrejection", onRejection);
+      window.removeEventListener("hms-toast", onCustom);
+    };
   }, []);
 
   useEffect(() => {
-    if (!message) return undefined;
-    const timer = setTimeout(() => setMessage(""), 7000);
+    if (!toast) return undefined;
+    const timer = setTimeout(() => setToast(null), toast.kind === "success" ? 3500 : 7000);
     return () => clearTimeout(timer);
-  }, [message]);
+  }, [toast]);
 
-  if (!message) return null;
+  if (!toast) return null;
+  const isSuccess = toast.kind === "success";
   return (
-    <div className="app-toast" role="alert">
-      <AlertCircle size={18} style={{ flexShrink: 0 }} />
-      <span style={{ flex: 1, fontSize: 13 }}>{message}</span>
-      <button type="button" className="link-btn" onClick={() => setMessage("")} aria-label="Dismiss">
+    <div
+      className="app-toast"
+      role="alert"
+      style={isSuccess ? { background: "#065f46", borderColor: "#047857", color: "#fff" } : undefined}
+    >
+      {isSuccess ? <CheckCircle2 size={18} style={{ flexShrink: 0 }} /> : <AlertCircle size={18} style={{ flexShrink: 0 }} />}
+      <span style={{ flex: 1, fontSize: 13 }}>{toast.text}</span>
+      <button type="button" className="link-btn" onClick={() => setToast(null)} aria-label="Dismiss" style={isSuccess ? { color: "#fff" } : undefined}>
         <X size={16} />
       </button>
     </div>

@@ -25,6 +25,7 @@ export function AuthProvider({ children }) {
     localStorage.setItem("token", res.data.access_token);
     const me = await client.get("/api/auth/me");
     setUser(me.data);
+    return me.data;
   }
 
   function logout() {

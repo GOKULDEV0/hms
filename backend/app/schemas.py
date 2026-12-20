@@ -37,6 +37,21 @@ class UserCreate(BaseModel):
     role: UserRole = UserRole.receptionist
 
 
+class UserUpdate(BaseModel):
+    full_name: Optional[str] = None
+    role: Optional[UserRole] = None
+    is_active: Optional[bool] = None
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str
+    new_password: str
+
+
+class AdminResetPasswordRequest(BaseModel):
+    new_password: str
+
+
 # ---------- House / Space (Room Setup) ----------
 
 class SpaceCreate(BaseModel):
@@ -52,10 +67,14 @@ class SpaceCreate(BaseModel):
 
 
 class SpaceUpdate(BaseModel):
+    kind: Optional[SpaceKind] = None
     name: Optional[str] = None
+    floor: Optional[str] = None
     room_type: Optional[str] = None
     bathroom_type: Optional[BathroomType] = None
     bathroom_name: Optional[str] = None
+    amenities: Optional[str] = None
+    is_bookable: Optional[bool] = None
     service_types: Optional[List[str]] = None
 
 
@@ -86,6 +105,14 @@ class HouseCreate(BaseModel):
     address: Optional[str] = None
     notes: Optional[str] = None
     spaces: Optional[List[SpaceCreate]] = None
+
+
+class HouseUpdate(BaseModel):
+    name: Optional[str] = None
+    building: Optional[str] = None
+    floor: Optional[str] = None
+    address: Optional[str] = None
+    notes: Optional[str] = None
 
 
 class HouseOut(BaseModel):
@@ -205,6 +232,31 @@ class GuestOut(BaseModel):
     created_at: datetime
 
 
+class GuestFeedbackCreate(BaseModel):
+    guest_id: int
+    booking_id: Optional[int] = None
+    rating: int
+    comments: Optional[str] = None
+
+
+class GuestFeedbackUpdate(BaseModel):
+    rating: Optional[int] = None
+    comments: Optional[str] = None
+    booking_id: Optional[int] = None
+
+
+class GuestFeedbackOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    guest_id: int
+    guest_name: Optional[str] = None
+    booking_id: Optional[int] = None
+    booking_code: Optional[str] = None
+    rating: Optional[int] = None
+    comments: Optional[str] = None
+    created_at: datetime
+
+
 # ---------- Bookings ----------
 
 class BookingCreate(BaseModel):
@@ -217,6 +269,22 @@ class BookingCreate(BaseModel):
     price_per_night: Optional[float] = None
     stay_amount: Optional[float] = None  # total room charge for the whole stay, typed directly
     billed_to: Optional[BillTo] = None   # guest or company; defaults to guest
+    adults: int = 1
+    children: int = 0
+    notes: Optional[str] = None
+
+
+class BookingUpdate(BaseModel):
+    guest_id: Optional[int] = None
+    booking_type: Optional[BookingType] = None
+    space_ids: Optional[List[int]] = None
+    check_in_date: Optional[date] = None
+    check_out_date: Optional[date] = None
+    price_per_night: Optional[float] = None
+    stay_amount: Optional[float] = None
+    adults: Optional[int] = None
+    children: Optional[int] = None
+    notes: Optional[str] = None
 
 
 class GroupRoomIn(BaseModel):
@@ -233,6 +301,7 @@ class BookingGroupCreate(BaseModel):
     bill_mode: str = "separate"          # "unified" or "separate"
     billed_to: BillTo = BillTo.guest     # guest or company
     rooms: List[GroupRoomIn] = []
+    notes: Optional[str] = None
 
 
 class BookingOut(BaseModel):
@@ -241,6 +310,7 @@ class BookingOut(BaseModel):
     booking_code: str
     guest_id: int
     house_id: int
+    house_name: Optional[str] = None
     booking_type: BookingType
     check_in_date: date
     check_out_date: date
@@ -248,12 +318,16 @@ class BookingOut(BaseModel):
     stay_amount: Optional[float] = None
     group_code: Optional[str] = None
     bill_mode: Optional[str] = None
+    adults: Optional[int] = 1
+    children: Optional[int] = 0
+    notes: Optional[str] = None
     actual_check_in: Optional[datetime]
     actual_check_out: Optional[datetime]
     status: BookingStatus
     guest_name: Optional[str] = None
     room_names: List[str] = []
     room_ids: List[int] = []
+    created_at: Optional[datetime] = None
 
 
 # ---------- Billing ----------
@@ -262,6 +336,16 @@ class PaymentCreate(BaseModel):
     amount: float
     mode: PaymentMode
     reference: Optional[str] = None
+    notes: Optional[str] = None
+    paid_at: Optional[datetime] = None
+
+
+class PaymentUpdate(BaseModel):
+    amount: Optional[float] = None
+    mode: Optional[PaymentMode] = None
+    reference: Optional[str] = None
+    notes: Optional[str] = None
+    paid_at: Optional[datetime] = None
 
 
 class PaymentOut(BaseModel):
@@ -270,6 +354,7 @@ class PaymentOut(BaseModel):
     amount: float
     mode: PaymentMode
     reference: Optional[str]
+    notes: Optional[str] = None
     paid_at: datetime
 
 
@@ -325,6 +410,8 @@ class EmployeeCreate(BaseModel):
     phone: Optional[str] = None
     salary: Optional[float] = None
     joining_date: Optional[date] = None
+    user_id: Optional[int] = None
+    is_active: bool = True
 
 
 class EmployeeUpdate(BaseModel):
@@ -333,16 +420,20 @@ class EmployeeUpdate(BaseModel):
     phone: Optional[str] = None
     salary: Optional[float] = None
     joining_date: Optional[date] = None
+    user_id: Optional[int] = None
+    is_active: Optional[bool] = None
 
 
 class EmployeeOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
+    user_id: Optional[int] = None
     full_name: str
     role: str
     phone: Optional[str]
     salary: Optional[float]
     joining_date: Optional[date]
+    is_active: bool = True
 
 
 class AttendanceEntry(BaseModel):
@@ -370,6 +461,20 @@ class SalaryPaymentCreate(BaseModel):
     month: str  # "2026-12"
     amount: float
     advance_deducted: float = 0
+    mode: Optional[str] = None
+    reference: Optional[str] = None
+    notes: Optional[str] = None
+    paid_at: Optional[datetime] = None
+
+
+class SalaryPaymentUpdate(BaseModel):
+    month: Optional[str] = None
+    amount: Optional[float] = None
+    advance_deducted: Optional[float] = None
+    mode: Optional[str] = None
+    reference: Optional[str] = None
+    notes: Optional[str] = None
+    paid_at: Optional[datetime] = None
 
 
 class SalaryPaymentOut(BaseModel):
@@ -379,6 +484,9 @@ class SalaryPaymentOut(BaseModel):
     month: str
     amount: float
     advance_deducted: float
+    mode: Optional[str] = None
+    reference: Optional[str] = None
+    notes: Optional[str] = None
     paid_at: datetime
 
 
@@ -397,13 +505,18 @@ class HousekeepingTaskCreate(BaseModel):
     assigned_to: Optional[int] = None
     checklist: Optional[List[str]] = None
     notes: Optional[str] = None
+    priority: Optional[str] = "normal"
+    due_date: Optional[date] = None
 
 
 class HousekeepingTaskUpdate(BaseModel):
+    space_id: Optional[int] = None
     status: Optional[HousekeepingStatus] = None
     assigned_to: Optional[int] = None
     checklist: Optional[List[ChecklistItem]] = None
     notes: Optional[str] = None
+    priority: Optional[str] = None
+    due_date: Optional[date] = None
 
 
 class HousekeepingTaskOut(BaseModel):
@@ -416,6 +529,8 @@ class HousekeepingTaskOut(BaseModel):
     status: HousekeepingStatus
     checklist: List[ChecklistItem]
     notes: Optional[str]
+    priority: Optional[str] = "normal"
+    due_date: Optional[date] = None
     created_at: datetime
     completed_at: Optional[datetime]
 
@@ -424,6 +539,21 @@ class LinenLogCreate(BaseModel):
     space_id: int
     item: str
     qty_sent: int
+    assigned_to: Optional[int] = None
+    vendor_name: Optional[str] = None
+    cost: Optional[float] = None
+    notes: Optional[str] = None
+
+
+class LinenLogUpdate(BaseModel):
+    space_id: Optional[int] = None
+    item: Optional[str] = None
+    qty_sent: Optional[int] = None
+    qty_returned: Optional[int] = None
+    assigned_to: Optional[int] = None
+    vendor_name: Optional[str] = None
+    cost: Optional[float] = None
+    notes: Optional[str] = None
 
 
 class LinenLogOut(BaseModel):
@@ -440,6 +570,9 @@ class LinenLogOut(BaseModel):
     house_name: Optional[str] = None
     assigned_to: Optional[int] = None
     assigned_name: Optional[str] = None
+    vendor_name: Optional[str] = None
+    cost: Optional[float] = None
+    notes: Optional[str] = None
 
 
 class LinenReturn(BaseModel):
@@ -462,6 +595,7 @@ class InventoryItemUpdate(BaseModel):
     name: Optional[str] = None
     unit: Optional[str] = None
     min_threshold: Optional[float] = None
+    is_active: Optional[bool] = None
 
 
 class InventoryItemOut(BaseModel):
@@ -471,6 +605,7 @@ class InventoryItemOut(BaseModel):
     min_threshold: float
     current_stock: float
     low_stock: bool
+    is_active: bool = True
 
 
 class StockTransactionCreate(BaseModel):
@@ -480,6 +615,19 @@ class StockTransactionCreate(BaseModel):
     qty: Optional[float] = None  # required for purchase/consumption
     cost: Optional[float] = None  # the amount; required for expense
     note: Optional[str] = None
+    vendor_name: Optional[str] = None
+    reference: Optional[str] = None
+
+
+class StockTransactionUpdate(BaseModel):
+    item_id: Optional[int] = None
+    space_id: Optional[int] = None
+    txn_type: Optional[StockTxnType] = None
+    qty: Optional[float] = None
+    cost: Optional[float] = None
+    note: Optional[str] = None
+    vendor_name: Optional[str] = None
+    reference: Optional[str] = None
 
 
 class StockTransactionOut(BaseModel):
@@ -493,6 +641,8 @@ class StockTransactionOut(BaseModel):
     qty: Optional[float]
     cost: Optional[float]
     note: Optional[str]
+    vendor_name: Optional[str] = None
+    reference: Optional[str] = None
     created_at: datetime
 
 
@@ -500,16 +650,23 @@ class StockTransactionOut(BaseModel):
 
 class MaintenanceRequestCreate(BaseModel):
     space_id: int
-    asset_id: int
+    asset_id: Optional[int] = None
     issue: str
     assigned_to: Optional[int] = None
     vendor_name: Optional[str] = None
+    priority: Optional[str] = "normal"
 
 
 class MaintenanceRequestUpdate(BaseModel):
+    space_id: Optional[int] = None
+    asset_id: Optional[int] = None
+    issue: Optional[str] = None
     status: Optional[MaintenanceStatus] = None
     assigned_to: Optional[int] = None
     vendor_name: Optional[str] = None
+    priority: Optional[str] = None
+    repair_cost: Optional[float] = None
+    resolution_notes: Optional[str] = None
 
 
 class MaintenanceRequestOut(BaseModel):
@@ -524,6 +681,9 @@ class MaintenanceRequestOut(BaseModel):
     assigned_to: Optional[int]
     assigned_name: Optional[str]
     vendor_name: Optional[str]
+    priority: Optional[str] = "normal"
+    repair_cost: Optional[float] = None
+    resolution_notes: Optional[str] = None
     created_at: datetime
     resolved_at: Optional[datetime]
 
@@ -550,6 +710,7 @@ class AssetUpdate(BaseModel):
     warranty_number: Optional[str] = None
     serial_number: Optional[str] = None
     notes: Optional[str] = None
+    is_active: Optional[bool] = None
 
 
 class AssetOut(BaseModel):
@@ -565,6 +726,7 @@ class AssetOut(BaseModel):
     warranty_number: Optional[str]
     serial_number: Optional[str]
     notes: Optional[str]
+    is_active: bool = True
 
 
 # ---------- Restaurant / Room Service ----------
@@ -573,6 +735,14 @@ class MenuItemCreate(BaseModel):
     name: str
     price: float
     category: Optional[str] = None
+    is_available: bool = True
+
+
+class MenuItemUpdate(BaseModel):
+    name: Optional[str] = None
+    price: Optional[float] = None
+    category: Optional[str] = None
+    is_available: Optional[bool] = None
 
 
 class MenuItemOut(BaseModel):
@@ -581,6 +751,7 @@ class MenuItemOut(BaseModel):
     name: str
     price: float
     category: Optional[str]
+    is_available: bool = True
 
 
 class OrderItemCreate(BaseModel):
@@ -600,7 +771,20 @@ class OrderCreate(BaseModel):
     booking_id: Optional[int] = None
     table_no: Optional[str] = None
     taken_by: Optional[int] = None
+    notes: Optional[str] = None
     items: List[OrderItemCreate]
+
+
+class OrderUpdate(BaseModel):
+    booking_id: Optional[int] = None
+    table_no: Optional[str] = None
+    taken_by: Optional[int] = None
+    notes: Optional[str] = None
+    items: Optional[List[OrderItemCreate]] = None
+
+
+class OrderStatusUpdate(BaseModel):
+    status: str
 
 
 class OrderOut(BaseModel):
@@ -613,6 +797,7 @@ class OrderOut(BaseModel):
     status: str
     taken_by: Optional[int]
     taken_by_name: Optional[str] = None
+    notes: Optional[str] = None
     created_at: datetime
     items: List[OrderItemOut]
     total: float
@@ -641,19 +826,19 @@ class DashboardSummary(BaseModel):
     checkouts_today: int
     occupied_rooms: int
     total_rooms: int
-    pending_dues_total: float
+    pending_dues_total: Optional[float] = None
     low_stock_count: int
     pending_housekeeping: int
     pending_maintenance: int
     open_restaurant_orders: int
-    revenue_today: float
-    revenue_month: float
+    revenue_today: Optional[float] = None
+    revenue_month: Optional[float] = None
     attendance_today: AttendanceBreakdown
-    payroll_pending_month: float
+    payroll_pending_month: Optional[float] = None
     total_guests: int
     new_guests_month: int
     active_companies: int
-    company_revenue_month: float
+    company_revenue_month: Optional[float] = None
     assets_warranty_expiring: int
     needs_attention: list["NeedsAttentionItem"]
 
@@ -740,3 +925,31 @@ class NotificationOut(BaseModel):
     related_id: Optional[int]
     is_read: bool
     created_at: datetime
+
+
+# ---------- App Settings ----------
+
+class AppSettingUpdate(BaseModel):
+    hotel_name: Optional[str] = None
+    address: Optional[str] = None
+    phone: Optional[str] = None
+    email: Optional[str] = None
+    gstin: Optional[str] = None
+    currency_symbol: Optional[str] = None
+    timezone: Optional[str] = None
+    workday_hours: Optional[float] = None
+    default_checklist: Optional[List[str]] = None
+    invoice_footer: Optional[str] = None
+
+
+class AppSettingOut(BaseModel):
+    hotel_name: str
+    address: Optional[str] = None
+    phone: Optional[str] = None
+    email: Optional[str] = None
+    gstin: Optional[str] = None
+    currency_symbol: str = "₹"
+    timezone: str = "Asia/Kolkata"
+    workday_hours: float = 8.0
+    default_checklist: List[str] = []
+    invoice_footer: Optional[str] = None

@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import client from "../api/client";
+import { useAuth } from "../context/AuthContext";
 import { money, localDateISO, localMonthISO } from "../utils/format";
+import { errorMessage } from "../utils/errors";
 import PageTitle from "../components/PageTitle";
 import { BarChart, LineChart } from "../components/Charts";
 
@@ -20,6 +22,8 @@ function round2(n) {
 }
 
 export default function Reports() {
+  const { user } = useAuth();
+  const canSeeFinance = ["admin", "manager"].includes(user?.role);
   const [fromDate, setFromDate] = useState(firstOfMonth());
   const [toDate, setToDate] = useState(todayStr());
   const [month, setMonth] = useState(monthStr());
@@ -39,39 +43,41 @@ export default function Reports() {
     setError("");
     try {
       const params = { from_date: fromDate, to_date: toDate };
-      const [occ, rev, day, inv] = await Promise.all([
+      const reqs = [
         client.get("/api/reports/occupancy", { params }),
-        client.get("/api/reports/revenue", { params }),
         client.get("/api/reports/daily", { params }),
         client.get("/api/reports/inventory", { params }),
-      ]);
-      setOccupancy(occ.data);
-      setRevenue(rev.data);
-      setDaily(day.data);
-      setInventory(inv.data);
+      ];
+      if (canSeeFinance) reqs.push(client.get("/api/reports/revenue", { params }));
+      const results = await Promise.all(reqs);
+      setOccupancy(results[0].data);
+      setDaily(results[1].data);
+      setInventory(results[2].data);
+      setRevenue(canSeeFinance ? results[3].data : null);
     } catch (err) {
-      setError(err.response?.data?.detail || "Could not load reports for this period");
+      setError(errorMessage(err, "Could not load reports for this period"));
     }
   }
 
   async function loadPayroll() {
+    if (!canSeeFinance) { setPayroll(null); return; }
     try {
       const res = await client.get("/api/reports/payroll", { params: { month } });
       setPayroll(res.data);
     } catch (err) {
-      setError(err.response?.data?.detail || "Could not load payroll report");
+      setError(errorMessage(err, "Could not load payroll report"));
     }
   }
 
-  useEffect(() => { loadPeriod(); }, [fromDate, toDate]);
-  useEffect(() => { loadPayroll(); }, [month]);
+  useEffect(() => { loadPeriod(); }, [fromDate, toDate, canSeeFinance]);
+  useEffect(() => { loadPayroll(); }, [month, canSeeFinance]);
 
   const totalBookedNights = occupancy ? occupancy.houses.reduce((s, h) => s + h.booked_room_nights, 0) : 0;
   const totalPossibleNights = occupancy ? occupancy.houses.reduce((s, h) => s + h.possible_room_nights, 0) : 0;
   const adr = totalBookedNights ? (revenue?.total_revenue || 0) / totalBookedNights : 0;
   const revpar = totalPossibleNights ? (revenue?.total_revenue || 0) / totalPossibleNights : 0;
 
-  const allLoaded = occupancy && revenue && daily && payroll && inventory;
+  const allLoaded = occupancy && daily && inventory && (!canSeeFinance || (revenue && payroll));
 
   // One sheet with every section on the page, using the current date range and payroll month.
   async function exportExcel() {
@@ -92,30 +98,37 @@ export default function Reports() {
 
     section("Summary", ["Measure", "Value"], [
       ["Occupancy %", occupancy.overall_occupancy_pct],
-      ["ADR (billed ÷ booked nights)", round2(adr)],
-      ["RevPAR (billed ÷ available nights)", round2(revpar)],
-      ["Billed revenue (checkouts)", revenue.total_revenue],
-      ["Payments received", revenue.total_payments_received],
-      ["Outstanding dues (all time)", revenue.outstanding_dues],
+      ...(revenue ? [
+        ["ADR (billed ÷ booked nights)", round2(adr)],
+        ["RevPAR (billed ÷ available nights)", round2(revpar)],
+        ["Billed revenue (checkouts)", revenue.total_revenue],
+        ["Payments received", revenue.total_payments_received],
+        ["Outstanding dues (all time)", revenue.outstanding_dues],
+      ] : []),
     ]);
 
     section("Occupancy by house", ["House", "Rooms", "Booked room-nights", "Possible room-nights", "Occupancy %"],
       occupancy.houses.map((h) => [h.house_name, h.total_rooms, h.booked_room_nights, h.possible_room_nights, h.occupancy_pct]));
 
-    section("Revenue by house", ["House", "Bookings checked out", "Revenue"],
-      revenue.houses.map((h) => [h.house_name, h.bookings_count, h.revenue]));
+    if (revenue) {
+      section("Revenue by house", ["House", "Bookings checked out", "Revenue"],
+        revenue.houses.map((h) => [h.house_name, h.bookings_count, h.revenue]));
+    }
 
     section("Daily occupancy and payments", ["Date", "Occupied rooms", "Total rooms", "Occupancy %", "Payments received"],
       daily.days.map((d) => [d.date, d.occupied_rooms, d.total_rooms, d.occupancy_pct, d.payments_received]));
 
-    section(`Staff payroll (${month})`, ["Employee", "Role", "Monthly salary", "Paid this month", "Present", "Absent", "Half day"],
-      payroll.employees.map((e) => [e.full_name, e.role, e.salary ?? "", e.paid_this_month, e.days_present, e.days_absent, e.days_half_day]));
-    rows.push(["Total paid this month", payroll.total_paid]);
-    rows.push([]);
+    if (payroll) {
+      section(`Staff payroll (${month})`, ["Employee", "Role", "Monthly salary", "Paid this month", "Present", "Absent", "Half day", "Hourly days", "Hours total"],
+        payroll.employees.map((e) => [e.full_name, e.role, e.salary ?? "", e.paid_this_month, e.days_present, e.days_absent, e.days_half_day, e.days_hourly || 0, e.hours_worked_total || 0]));
+      rows.push(["Total paid this month", payroll.total_paid]);
+      rows.push([]);
+    }
 
     section(`Inventory (${fromDate} to ${toDate})`, ["Measure", "Value"], [
       ["Purchase cost in range", inventory.purchase_cost],
       ["Consumption cost in range", inventory.consumption_cost],
+      ["General expenses in range", inventory.expense_cost || 0],
     ]);
     section("Low-stock items", ["Item", "Current stock", "Unit", "Min threshold"],
       inventory.low_stock_items.map((i) => [i.name, i.current_stock, i.unit || "", i.min_threshold]));
@@ -219,54 +232,59 @@ export default function Reports() {
         ) : <p className="muted">Loading...</p>}
       </section>
 
-      <section className="card">
-        <h3>Revenue by house ({fromDate} to {toDate})</h3>
-        {revenue ? (
-          <div className="scroll-card-body">
-          <table className="simple-table">
-            <thead><tr><th>House</th><th>Bookings checked out</th><th>Revenue</th></tr></thead>
-            <tbody>
-              {revenue.houses.map((h) => (
-                <tr key={h.house_id}>
-                  <td>{h.house_name}</td>
-                  <td>{h.bookings_count}</td>
-                  <td>{money(h.revenue)}</td>
-                </tr>
-              ))}
-              {revenue.houses.length === 0 && <tr><td colSpan={3} className="muted">No checkouts in this range.</td></tr>}
-            </tbody>
-          </table>
-          </div>
-        ) : <p className="muted">Loading...</p>}
-        {revenue && <p className="muted">Outstanding dues (all time): {money(revenue.outstanding_dues)}</p>}
-      </section>
-
-      <section className="card">
-        <h3>Staff / Payroll ({month})</h3>
-        {payroll ? (
-          <>
-            <p><strong>Total paid this month: {money(payroll.total_paid)}</strong></p>
+      {canSeeFinance && (
+        <section className="card">
+          <h3>Revenue by house ({fromDate} to {toDate})</h3>
+          {revenue ? (
             <div className="scroll-card-body">
             <table className="simple-table">
-              <thead><tr><th>Employee</th><th>Role</th><th>Monthly salary</th><th>Paid this month</th><th>Present</th><th>Absent</th><th>Half day</th></tr></thead>
+              <thead><tr><th>House</th><th>Bookings checked out</th><th>Revenue</th></tr></thead>
               <tbody>
-                {payroll.employees.map((e) => (
-                  <tr key={e.employee_id}>
-                    <td>{e.full_name}</td>
-                    <td>{e.role}</td>
-                    <td>{e.salary != null ? money(e.salary) : "-"}</td>
-                    <td>{money(e.paid_this_month)}</td>
-                    <td>{e.days_present}</td>
-                    <td>{e.days_absent}</td>
-                    <td>{e.days_half_day}</td>
+                {revenue.houses.map((h) => (
+                  <tr key={h.house_id}>
+                    <td>{h.house_name}</td>
+                    <td>{h.bookings_count}</td>
+                    <td>{money(h.revenue)}</td>
                   </tr>
                 ))}
+                {revenue.houses.length === 0 && <tr><td colSpan={3} className="muted">No checkouts in this range.</td></tr>}
               </tbody>
             </table>
             </div>
-          </>
-        ) : <p className="muted">Loading...</p>}
-      </section>
+          ) : <p className="muted">Loading...</p>}
+          {revenue && <p className="muted">Outstanding dues (all time): {money(revenue.outstanding_dues)}</p>}
+        </section>
+      )}
+
+      {canSeeFinance && (
+        <section className="card">
+          <h3>Staff / Payroll ({month})</h3>
+          {payroll ? (
+            <>
+              <p><strong>Total paid this month: {money(payroll.total_paid)}</strong></p>
+              <div className="scroll-card-body">
+              <table className="simple-table">
+                <thead><tr><th>Employee</th><th>Role</th><th>Monthly salary</th><th>Paid this month</th><th>Present</th><th>Absent</th><th>Half day</th><th>Hourly</th></tr></thead>
+                <tbody>
+                  {payroll.employees.map((e) => (
+                    <tr key={e.employee_id}>
+                      <td>{e.full_name}</td>
+                      <td>{e.role}</td>
+                      <td>{e.salary != null ? money(e.salary) : "-"}</td>
+                      <td>{money(e.paid_this_month)}</td>
+                      <td>{e.days_present}</td>
+                      <td>{e.days_absent}</td>
+                      <td>{e.days_half_day}</td>
+                      <td>{e.days_hourly || 0}{e.hours_worked_total ? ` (${e.hours_worked_total}h)` : ""}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              </div>
+            </>
+          ) : <p className="muted">Loading...</p>}
+        </section>
+      )}
 
       <section className="card">
         <h3>Inventory ({fromDate} to {toDate})</h3>

@@ -9,12 +9,14 @@ import {
   Trash2,
 } from "lucide-react";
 import client from "../api/client";
+import { useAuth } from "../context/AuthContext";
 import PageTitle from "../components/PageTitle";
 import StatusBadge from "../components/StatusBadge";
 import CustomDropdown from "../components/CustomDropdown";
 import Modal from "../components/Modal";
 import ConfirmDialog from "../components/ConfirmDialog";
 import EmptyState from "../components/EmptyState";
+import { toastError, toastSuccess } from "../components/ErrorToast";
 import { localDateISO, money } from "../utils/format";
 import { errorMessage } from "../utils/errors";
 
@@ -43,6 +45,8 @@ function initialsOf(name) {
 }
 
 export default function Companies() {
+  const { user } = useAuth();
+  const canWrite = ["admin", "manager"].includes(user?.role);
   const [companies, setCompanies] = useState([]);
   const [houses, setHouses] = useState([]);
   const [guests, setGuests] = useState([]);
@@ -55,24 +59,27 @@ export default function Companies() {
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState(EMPTY_FORM);
   const [rateForm, setRateForm] = useState({ house_id: "", discount_percent: "" });
+  const [editingRate, setEditingRate] = useState(null); // { id, house_id, house_name, discount_percent }
+  const [confirmRateDelete, setConfirmRateDelete] = useState(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [modalError, setModalError] = useState("");
 
   async function loadCompanies() {
-    try { setCompanies((await client.get("/api/companies")).data); } catch { /* toast */ }
+    try { setCompanies((await client.get("/api/companies")).data); } catch (err) { toastError(err, "Could not load companies"); }
   }
   async function loadHouses() {
-    try { setHouses((await client.get("/api/houses")).data); } catch { /* toast */ }
+    try { setHouses((await client.get("/api/houses")).data); } catch (err) { toastError(err, "Could not load houses"); }
   }
   async function loadGuests() {
-    try { setGuests((await client.get("/api/guests")).data); } catch { /* toast */ }
+    try { setGuests((await client.get("/api/guests")).data); } catch (err) { toastError(err, "Could not load guests"); }
   }
   async function loadBookings() {
-    try { setBookings((await client.get("/api/bookings")).data); } catch { /* toast */ }
+    try { setBookings((await client.get("/api/bookings")).data); } catch (err) { toastError(err, "Could not load bookings"); }
   }
   async function loadBills() {
-    try { setBills((await client.get("/api/bills")).data); } catch { /* toast */ }
+    try { setBills((await client.get("/api/bills")).data); } catch (err) { toastError(err, "Could not load bills"); }
   }
 
   useEffect(() => {
@@ -126,21 +133,24 @@ export default function Companies() {
 
   async function saveCompany(e, isEdit) {
     e.preventDefault();
-    setError("");
-    if (!form.name.trim()) return setError("Enter the company name");
+    const setErr = isEdit ? setError : setModalError;
+    setErr("");
+    if (!form.name.trim()) return setErr("Enter the company name");
     try {
       if (isEdit) {
         await client.put(`/api/companies/${selected.id}`, buildPayload());
         setEditing(false);
+        toastSuccess("Company updated");
         await loadCompanies();
       } else {
         const res = await client.post("/api/companies", buildPayload());
         setShowAdd(false);
+        toastSuccess("Company created");
         await loadCompanies();
         setSelectedId(res.data.id);
       }
     } catch (err) {
-      setError(errorMessage(err, "Could not save company"));
+      setErr(errorMessage(err, "Could not save company"));
     }
   }
 
@@ -185,15 +195,36 @@ export default function Companies() {
     setError("");
     try {
       await client.delete(`/api/companies/${selected.id}/rates/${rateId}`);
+      setConfirmRateDelete(null);
+      toastSuccess("Rate removed");
       await loadCompanies();
     } catch (err) {
+      setConfirmRateDelete(null);
       setError(errorMessage(err, "Could not remove rate"));
+    }
+  }
+
+  async function saveEditedRate(e) {
+    e.preventDefault();
+    if (!selected || !editingRate) return;
+    const pct = Number(editingRate.discount_percent);
+    if (Number.isNaN(pct) || pct < 0 || pct > 100) return setError("Discount % must be between 0 and 100");
+    try {
+      await client.put(`/api/companies/${selected.id}/rates/${editingRate.id}`, {
+        house_id: editingRate.house_id,
+        discount_percent: pct,
+      });
+      setEditingRate(null);
+      toastSuccess("Rate updated");
+      await loadCompanies();
+    } catch (err) {
+      setError(errorMessage(err, "Could not update rate"));
     }
   }
 
   async function exportCompaniesToExcel() {
     const XLSX = await import("xlsx");
-    const rows = companies.map((c) => {
+    const rows = filteredCompanies.map((c) => {
       const s = statsFor(c.id);
       return {
         Company: c.name, GSTIN: c.gstin || "", Phone: c.phone || "", Email: c.email || "",
@@ -211,11 +242,11 @@ export default function Companies() {
     XLSX.writeFile(book, `companies_${localDateISO()}.xlsx`);
   }
 
-  function renderFormFields(formId, onSubmit) {
+  function renderFormFields(formId, onSubmit, errText = error) {
     const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
     return (
       <form id={formId} onSubmit={onSubmit} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-        {error && <div className="error-box">{error}</div>}
+        {errText && <div className="error-box">{errText}</div>}
         <div className="ui-form-grid">
           <div className="ui-field span-2"><label>Company Name *</label><input value={form.name} placeholder="Acme Corp" onChange={set("name")} /></div>
           <div className="ui-field"><label>Phone</label><input value={form.phone} placeholder="Office phone" onChange={set("phone")} /></div>
@@ -238,12 +269,14 @@ export default function Companies() {
   return (
     <div>
       <PageTitle title="Corporate Accounts">
-        <button type="button" className="ui-btn-ghost" onClick={exportCompaniesToExcel} disabled={companies.length === 0}>
+        <button type="button" className="ui-btn-ghost" onClick={exportCompaniesToExcel} disabled={filteredCompanies.length === 0}>
           <Download size={15} /> Export Excel
         </button>
-        <button type="button" onClick={() => { setEditing(false); setForm(EMPTY_FORM); setError(""); setShowAdd(true); }}>
-          <Plus size={15} /> Add Company
-        </button>
+        {canWrite && (
+          <button type="button" onClick={() => { setEditing(false); setForm(EMPTY_FORM); setModalError(""); setShowAdd(true); }}>
+            <Plus size={15} /> Add Company
+          </button>
+        )}
       </PageTitle>
 
       <div className="guest-layout" style={{ gap: 14 }}>
@@ -311,14 +344,16 @@ export default function Companies() {
                     </div>
                   </div>
                 </div>
-                <div className="ui-row-actions">
-                  <button type="button" className="ui-btn-sm danger-outline-btn" onClick={() => setConfirmDelete(true)}>
-                    <Trash2 size={14} /> Delete
-                  </button>
-                  <button type="button" className="ui-btn-sm" onClick={() => { setError(""); setForm(formFromCompany(selected)); setEditing(true); }}>
-                    <Pencil size={14} /> Edit
-                  </button>
-                </div>
+                {canWrite && (
+                  <div className="ui-row-actions">
+                    <button type="button" className="ui-btn-sm danger-outline-btn" onClick={() => setConfirmDelete(true)}>
+                      <Trash2 size={14} /> Delete
+                    </button>
+                    <button type="button" className="ui-btn-sm" onClick={() => { setError(""); setForm(formFromCompany(selected)); setEditing(true); }}>
+                      <Pencil size={14} /> Edit
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div className="ui-card-body" style={{ padding: 20, display: "flex", flexDirection: "column", gap: 16 }}>
@@ -404,46 +439,55 @@ export default function Companies() {
                         </h4>
                         <span className="muted" style={{ fontSize: 12 }}>Overrides default {selected.default_discount_percent || 0}%</span>
                       </div>
-                      <form className="ui-toolbar" onSubmit={saveRate} style={{ background: "var(--bg-subtle)" }}>
-                        <div className="ui-toolbar-left">
-                          <div style={{ width: 220 }}>
-                            <CustomDropdown
-                              value={rateForm.house_id || null}
-                              allowCustom={false}
-                              placeholder="Choose property"
-                              options={houses.map((h) => ({ value: String(h.id), label: h.name }))}
-                              onChange={(v) => setRateForm({ ...rateForm, house_id: v || "" })}
+                      {canWrite && (
+                        <form className="ui-toolbar" onSubmit={saveRate} style={{ background: "var(--bg-subtle)" }}>
+                          <div className="ui-toolbar-left">
+                            <div style={{ width: 220 }}>
+                              <CustomDropdown
+                                value={rateForm.house_id || null}
+                                allowCustom={false}
+                                placeholder="Choose property"
+                                options={houses.map((h) => ({ value: String(h.id), label: h.name }))}
+                                onChange={(v) => setRateForm({ ...rateForm, house_id: v || "" })}
+                              />
+                            </div>
+                            <input
+                              type="number"
+                              min="0"
+                              max="100"
+                              step="0.1"
+                              placeholder="Discount %"
+                              style={{ width: 120 }}
+                              value={rateForm.discount_percent}
+                              onChange={(e) => setRateForm({ ...rateForm, discount_percent: e.target.value })}
                             />
                           </div>
-                          <input
-                            type="number"
-                            min="0"
-                            max="100"
-                            step="0.1"
-                            placeholder="Discount %"
-                            style={{ width: 120 }}
-                            value={rateForm.discount_percent}
-                            onChange={(e) => setRateForm({ ...rateForm, discount_percent: e.target.value })}
-                          />
-                        </div>
-                        <button type="submit" className="ui-btn-sm">Save Rate</button>
-                      </form>
+                          <button type="submit" className="ui-btn-sm">Save Rate</button>
+                        </form>
+                      )}
                       <table className="ui-table">
-                        <thead><tr><th>Property</th><th className="num">Discount %</th><th className="actions">Action</th></tr></thead>
+                        <thead><tr><th>Property</th><th className="num">Discount %</th>{canWrite && <th className="actions">Action</th>}</tr></thead>
                         <tbody>
                           {(selected.rates || []).map((r) => (
                             <tr key={r.id}>
                               <td style={{ fontWeight: 600 }}>{r.house_name}</td>
                               <td className="num" style={{ fontWeight: 700, color: "var(--brand)" }}>{r.discount_percent}%</td>
-                              <td className="actions">
-                                <button type="button" className="ui-btn-sm ui-btn-ghost" style={{ color: "var(--danger-solid)" }} onClick={() => removeRate(r.id)}>
-                                  Remove
-                                </button>
-                              </td>
+                              {canWrite && (
+                                <td className="actions">
+                                  <div className="ui-row-actions">
+                                    <button type="button" className="ui-btn-sm ui-btn-ghost" onClick={() => setEditingRate({ ...r, discount_percent: String(r.discount_percent) })}>
+                                      <Pencil size={13} /> Edit
+                                    </button>
+                                    <button type="button" className="ui-btn-sm ui-btn-ghost" style={{ color: "var(--danger-solid)" }} onClick={() => setConfirmRateDelete(r)}>
+                                      Remove
+                                    </button>
+                                  </div>
+                                </td>
+                              )}
                             </tr>
                           ))}
                           {(!selected.rates || selected.rates.length === 0) && (
-                            <tr><td colSpan={3} className="muted" style={{ textAlign: "center", padding: 16 }}>No property-specific rates set yet. Default discount applies.</td></tr>
+                            <tr><td colSpan={canWrite ? 3 : 2} className="muted" style={{ textAlign: "center", padding: 16 }}>No property-specific rates set yet. Default discount applies.</td></tr>
                           )}
                         </tbody>
                       </table>
@@ -467,8 +511,40 @@ export default function Companies() {
           </>
         }
       >
-        {renderFormFields("add-company-form", (e) => saveCompany(e, false))}
+        {renderFormFields("add-company-form", (e) => saveCompany(e, false), modalError)}
       </Modal>
+
+      <Modal
+        open={Boolean(editingRate)}
+        onClose={() => setEditingRate(null)}
+        title={`Edit Rate — ${editingRate?.house_name || ""}`}
+        size="sm"
+        footer={
+          <>
+            <button type="button" className="ui-btn-ghost" onClick={() => setEditingRate(null)}>Cancel</button>
+            <button type="submit" form="edit-rate-form">Save Rate</button>
+          </>
+        }
+      >
+        {editingRate && (
+          <form id="edit-rate-form" onSubmit={saveEditedRate} className="ui-form-grid">
+            <div className="ui-field span-2">
+              <label>Discount Percent (%)</label>
+              <input type="number" min="0" max="100" step="0.1" value={editingRate.discount_percent} onChange={(e) => setEditingRate({ ...editingRate, discount_percent: e.target.value })} />
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      <ConfirmDialog
+        open={Boolean(confirmRateDelete)}
+        title="Remove Negotiated Rate"
+        message={`Remove the ${confirmRateDelete?.discount_percent}% rate for "${confirmRateDelete?.house_name}"?`}
+        confirmLabel="Remove"
+        danger
+        onConfirm={() => removeRate(confirmRateDelete.id)}
+        onCancel={() => setConfirmRateDelete(null)}
+      />
 
       <ConfirmDialog
         open={confirmDelete}

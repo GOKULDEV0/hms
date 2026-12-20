@@ -15,6 +15,11 @@ import Restaurant from "./pages/Restaurant";
 import Reports from "./pages/Reports";
 import Dashboard from "./pages/Dashboard";
 import Users from "./pages/Users";
+import Settings from "./pages/Settings";
+
+function homeForRole(role) {
+  return role === "housekeeping" ? "/housekeeping" : "/";
+}
 
 function PrivateRoute({ children }) {
   const { user, loading } = useAuth();
@@ -35,6 +40,21 @@ function PrivateRoute({ children }) {
   return children;
 }
 
+function RequireRole({ roles, children }) {
+  const { user } = useAuth();
+  if (!user) return <Navigate to="/login" replace />;
+  if (roles && !roles.includes(user.role)) {
+    return <Navigate to={homeForRole(user.role)} replace />;
+  }
+  return children;
+}
+
+function HomeRoute() {
+  const { user } = useAuth();
+  if (user?.role === "housekeeping") return <Navigate to="/housekeeping" replace />;
+  return <Dashboard />;
+}
+
 export default function App() {
   return (
     <AuthProvider>
@@ -49,19 +69,20 @@ export default function App() {
               </PrivateRoute>
             }
           >
-            <Route index element={<Dashboard />} />
+            <Route index element={<HomeRoute />} />
             <Route path="houses" element={<Houses />} />
-            <Route path="front-desk" element={<FrontDesk />} />
-            <Route path="guests" element={<Guests />} />
-            <Route path="companies" element={<Companies />} />
-            <Route path="billing" element={<Billing />} />
+            <Route path="front-desk" element={<RequireRole roles={["admin", "manager", "receptionist"]}><FrontDesk /></RequireRole>} />
+            <Route path="guests" element={<RequireRole roles={["admin", "manager", "receptionist"]}><Guests /></RequireRole>} />
+            <Route path="companies" element={<RequireRole roles={["admin", "manager", "receptionist"]}><Companies /></RequireRole>} />
+            <Route path="billing" element={<RequireRole roles={["admin", "manager", "receptionist"]}><Billing /></RequireRole>} />
             <Route path="housekeeping" element={<Housekeeping />} />
-            <Route path="staff" element={<Staff />} />
+            <Route path="staff" element={<RequireRole roles={["admin", "manager"]}><Staff /></RequireRole>} />
             <Route path="inventory" element={<Inventory />} />
             <Route path="maintenance" element={<Maintenance />} />
-            <Route path="restaurant" element={<Restaurant />} />
-            <Route path="reports" element={<Reports />} />
-            <Route path="users" element={<Users />} />
+            <Route path="restaurant" element={<RequireRole roles={["admin", "manager", "receptionist"]}><Restaurant /></RequireRole>} />
+            <Route path="reports" element={<RequireRole roles={["admin", "manager", "receptionist"]}><Reports /></RequireRole>} />
+            <Route path="users" element={<RequireRole roles={["admin"]}><Users /></RequireRole>} />
+            <Route path="settings" element={<RequireRole roles={["admin", "manager"]}><Settings /></RequireRole>} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />

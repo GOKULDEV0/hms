@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { Bell } from "lucide-react";
+import { useNavigate } from "react-router-dom";
+import { Bell, Trash2 } from "lucide-react";
 import client from "../api/client";
+import { toastError } from "./ErrorToast";
 
 function beep() {
   try {
@@ -20,9 +22,27 @@ function beep() {
   }
 }
 
-// variant "sidebar" renders a row for the sidebar's TOOLS group; the default is the top-bar bell.
+function linkForNotification(n) {
+  switch (n.type) {
+    case "checkout_due":
+      return "/front-desk";
+    case "pending_due":
+      return "/billing";
+    case "task_pending":
+      return "/housekeeping";
+    case "maintenance_pending":
+      return "/maintenance";
+    case "low_stock":
+      return "/inventory";
+    default:
+      return null;
+  }
+}
+
 export default function NotificationBell({ variant = "topbar" }) {
+  const navigate = useNavigate();
   const [notifications, setNotifications] = useState([]);
+  const [unreadOnly, setUnreadOnly] = useState(false);
   const [open, setOpen] = useState(false);
   const [panelPos, setPanelPos] = useState({ left: 0, bottom: 0 });
   const [toast, setToast] = useState(null);
@@ -30,6 +50,7 @@ export default function NotificationBell({ variant = "topbar" }) {
   const firstLoad = useRef(true);
   const btnRef = useRef(null);
   const panelRef = useRef(null);
+  const toastTimer = useRef(null);
 
   async function load() {
     try {
@@ -40,7 +61,11 @@ export default function NotificationBell({ variant = "topbar" }) {
       if (!firstLoad.current && newOnes.length > 0) {
         beep();
         setToast(newOnes[0]);
-        setTimeout(() => setToast((t) => (t && t.id === newOnes[0].id ? null : t)), 6000);
+        clearTimeout(toastTimer.current);
+        toastTimer.current = setTimeout(
+          () => setToast((t) => (t && t.id === newOnes[0].id ? null : t)),
+          6000
+        );
       }
       firstLoad.current = false;
       knownIds.current = new Set(list.map((n) => n.id));
@@ -53,12 +78,14 @@ export default function NotificationBell({ variant = "topbar" }) {
   useEffect(() => {
     load();
     const interval = setInterval(load, 30000);
-    return () => clearInterval(interval);
+    return () => {
+      clearInterval(interval);
+      clearTimeout(toastTimer.current);
+    };
   }, []);
 
-  // In the sidebar the panel is fixed beside the button, so the scrolling sidebar cannot clip it.
   useEffect(() => {
-    if (!open || variant !== "sidebar") return undefined;
+    if (!open) return undefined;
     function onDown(e) {
       if (panelRef.current?.contains(e.target) || btnRef.current?.contains(e.target)) return;
       setOpen(false);
@@ -72,16 +99,42 @@ export default function NotificationBell({ variant = "topbar" }) {
       document.removeEventListener("mousedown", onDown);
       document.removeEventListener("keydown", onKey);
     };
-  }, [open, variant]);
+  }, [open]);
 
   async function markRead(id) {
-    await client.patch(`/api/notifications/${id}/read`);
-    load();
+    try {
+      await client.patch(`/api/notifications/${id}/read`);
+      load();
+    } catch (err) {
+      toastError(err, "Could not update notification");
+    }
   }
 
   async function markAllRead() {
-    await client.post("/api/notifications/mark-all-read");
-    load();
+    try {
+      await client.post("/api/notifications/mark-all-read");
+      load();
+    } catch (err) {
+      toastError(err, "Could not mark notifications read");
+    }
+  }
+
+  async function removeNotif(id) {
+    try {
+      await client.delete(`/api/notifications/${id}`);
+      load();
+    } catch (err) {
+      toastError(err, "Could not delete notification");
+    }
+  }
+
+  function handleClickItem(n) {
+    const target = linkForNotification(n);
+    if (!n.is_read) markRead(n.id);
+    if (target) {
+      setOpen(false);
+      navigate(target);
+    }
   }
 
   function toggleOpen() {
@@ -94,21 +147,58 @@ export default function NotificationBell({ variant = "topbar" }) {
   }
 
   const unreadCount = notifications.filter((n) => !n.is_read).length;
+  const visible = unreadOnly ? notifications.filter((n) => !n.is_read) : notifications;
 
   const panel = open && (
-    <div className={`notif-panel${variant === "sidebar" ? " notif-panel-fixed" : ""}`} ref={panelRef}
-      style={variant === "sidebar" ? { left: panelPos.left, bottom: panelPos.bottom } : undefined}>
+    <div
+      className={`notif-panel${variant === "sidebar" ? " notif-panel-fixed" : ""}`}
+      ref={panelRef}
+      style={variant === "sidebar" ? { left: panelPos.left, bottom: panelPos.bottom } : undefined}
+    >
       <div className="notif-panel-header">
         <strong>Notifications</strong>
-        {unreadCount > 0 && <button className="link-btn" onClick={markAllRead}>Mark all read</button>}
-      </div>
-      {notifications.length === 0 && <p className="muted">No alerts right now.</p>}
-      {notifications.map((n) => (
-        <div key={n.id} className={`notif-item ${n.is_read ? "" : "unread"}`}>
-          <span>{n.message}</span>
-          {!n.is_read && <button className="link-btn" onClick={() => markRead(n.id)}>Dismiss</button>}
+        <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+          <button type="button" className="link-btn" onClick={() => setUnreadOnly((v) => !v)}>
+            {unreadOnly ? "Show all" : "Unread only"}
+          </button>
+          {unreadCount > 0 && (
+            <button type="button" className="link-btn" onClick={markAllRead}>
+              Mark all read
+            </button>
+          )}
         </div>
-      ))}
+      </div>
+      {visible.length === 0 && <p className="muted">No alerts right now.</p>}
+      {visible.map((n) => {
+        const hasLink = Boolean(linkForNotification(n));
+        return (
+          <div key={n.id} className={`notif-item ${n.is_read ? "" : "unread"}`}>
+            <span
+              onClick={() => handleClickItem(n)}
+              style={{ cursor: hasLink ? "pointer" : "default", flex: 1 }}
+              title={hasLink ? "Open related page" : undefined}
+            >
+              {n.message}
+            </span>
+            <div style={{ display: "flex", gap: 6, alignItems: "center", flexShrink: 0 }}>
+              {!n.is_read && (
+                <button type="button" className="link-btn" onClick={() => markRead(n.id)}>
+                  Read
+                </button>
+              )}
+              <button
+                type="button"
+                className="link-btn"
+                onClick={() => removeNotif(n.id)}
+                title="Dismiss"
+                aria-label="Dismiss notification"
+              >
+                <Trash2 size={13} />
+              </button>
+            </div>
+          </div>
+        );
+      })}
     </div>
   );
 
@@ -121,8 +211,15 @@ export default function NotificationBell({ variant = "topbar" }) {
   if (variant === "sidebar") {
     return (
       <>
-        <button ref={btnRef} type="button" className="sidebar-tool" aria-expanded={open}
-          aria-label="Notifications" title="Notifications" onClick={toggleOpen}>
+        <button
+          ref={btnRef}
+          type="button"
+          className="sidebar-tool"
+          aria-expanded={open}
+          aria-label="Notifications"
+          title="Notifications"
+          onClick={toggleOpen}
+        >
           <span className="nav-abbr" aria-hidden="true"><Bell size={17} /></span>
           <span className="nav-label">Notifications</span>
           {unreadCount > 0 && <span className="sidebar-tool-badge">{unreadCount}</span>}
@@ -135,7 +232,7 @@ export default function NotificationBell({ variant = "topbar" }) {
 
   return (
     <div className="notif-wrap">
-      <button className="notif-bell" onClick={() => setOpen((o) => !o)} aria-label="Notifications">
+      <button ref={btnRef} type="button" className="notif-bell" onClick={toggleOpen} aria-label="Notifications">
         <Bell size={17} />
         {unreadCount > 0 && <span className="notif-badge">{unreadCount}</span>}
       </button>

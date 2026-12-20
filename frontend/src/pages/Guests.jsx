@@ -3,17 +3,23 @@ import { useNavigate } from "react-router-dom";
 import {
   CalendarPlus,
   Download,
+  MessageSquarePlus,
   Pencil,
   Plus,
   Search,
+  Star,
+  Trash2,
   Users,
 } from "lucide-react";
 import client from "../api/client";
+import { useAuth } from "../context/AuthContext";
 import PageTitle from "../components/PageTitle";
 import CustomDropdown from "../components/CustomDropdown";
 import StatusBadge from "../components/StatusBadge";
 import Modal from "../components/Modal";
+import ConfirmDialog from "../components/ConfirmDialog";
 import EmptyState from "../components/EmptyState";
+import { toastError, toastSuccess } from "../components/ErrorToast";
 import { PRESET_PROOF_TYPES } from "../constants";
 import { localDateISO, money } from "../utils/format";
 import { errorMessage } from "../utils/errors";
@@ -36,11 +42,14 @@ function initialsOf(name) {
 }
 
 export default function Guests() {
+  const { user } = useAuth();
+  const canDelete = ["admin", "manager"].includes(user?.role);
   const navigate = useNavigate();
   const [guests, setGuests] = useState([]);
   const [companies, setCompanies] = useState([]);
   const [bookings, setBookings] = useState([]);
   const [bills, setBills] = useState([]);
+  const [feedbacks, setFeedbacks] = useState([]);
   const [search, setSearch] = useState("");
   const [selectedId, setSelectedId] = useState(null);
   const [showAdd, setShowAdd] = useState(false);
@@ -48,23 +57,30 @@ export default function Guests() {
   const [editing, setEditing] = useState(false);
   const [historyView, setHistoryView] = useState(null); // null | "all" | "spend" | "due"
   const [form, setForm] = useState(emptyForm());
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [fbModal, setFbModal] = useState(null); // { id?, booking_id, rating, comments }
+  const [fbDelete, setFbDelete] = useState(null);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
   async function loadGuests() {
-    try { setGuests((await client.get("/api/guests")).data); } catch { /* toast */ }
+    try { setGuests((await client.get("/api/guests")).data); } catch (err) { toastError(err, "Could not load guests"); }
   }
   async function loadBookings() {
-    try { setBookings((await client.get("/api/bookings")).data); } catch { /* toast */ }
+    try { setBookings((await client.get("/api/bookings")).data); } catch (err) { toastError(err, "Could not load bookings"); }
   }
   async function loadBills() {
-    try { setBills((await client.get("/api/bills")).data); } catch { /* toast */ }
+    try { setBills((await client.get("/api/bills")).data); } catch (err) { toastError(err, "Could not load bills"); }
   }
   async function loadCompanies() {
-    try { setCompanies((await client.get("/api/companies")).data); } catch { /* toast */ }
+    try { setCompanies((await client.get("/api/companies")).data); } catch (err) { toastError(err, "Could not load companies"); }
+  }
+  async function loadFeedbacks() {
+    try { setFeedbacks((await client.get("/api/feedback")).data); } catch { /* optional */ }
   }
 
   useEffect(() => {
-    loadGuests(); loadBookings(); loadBills(); loadCompanies();
+    loadGuests(); loadBookings(); loadBills(); loadCompanies(); loadFeedbacks();
   }, []);
 
   useEffect(() => {
@@ -105,7 +121,7 @@ export default function Guests() {
 
   async function exportGuestsToExcel() {
     const XLSX = await import("xlsx");
-    const rows = guests.map((g) => {
+    const rows = filteredGuests.map((g) => {
       const guestStays = bookings.filter((b) => b.guest_id === g.id && b.status !== "cancelled");
       const spend = guestStays.reduce((sum, b) => sum + (billByBooking[b.id]?.total_amount || 0), 0);
       const due = guestStays.reduce((sum, b) => sum + (billByBooking[b.id]?.balance_due || 0), 0);
@@ -157,15 +173,71 @@ export default function Guests() {
       if (isEdit) {
         await client.put(`/api/guests/${selected.id}`, payload);
         setEditing(false);
-        loadGuests();
+        toastSuccess("Guest updated");
+        await loadGuests();
       } else {
         const res = await client.post("/api/guests", payload);
         setShowAdd(false);
+        toastSuccess("Guest added");
         await loadGuests();
         setSelectedId(res.data.id);
       }
     } catch (err) {
       setError(errorMessage(err, isEdit ? "Could not save guest" : "Could not add guest"));
+    }
+  }
+
+  async function performDeleteGuest() {
+    if (!selected) return;
+    setBusy(true);
+    try {
+      await client.delete(`/api/guests/${selected.id}`);
+      setConfirmDelete(false);
+      setSelectedId(null);
+      toastSuccess("Guest deleted");
+      await loadGuests();
+      await loadFeedbacks();
+    } catch (err) {
+      setConfirmDelete(false);
+      toastError(err, "Could not delete guest");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveFeedback(e) {
+    e.preventDefault();
+    if (!selected || !fbModal) return;
+    try {
+      const payload = {
+        booking_id: fbModal.booking_id ? Number(fbModal.booking_id) : null,
+        rating: Number(fbModal.rating),
+        comments: fbModal.comments?.trim() || null,
+      };
+      if (fbModal.id) {
+        await client.put(`/api/feedback/${fbModal.id}`, payload);
+        toastSuccess("Feedback updated");
+      } else {
+        await client.post("/api/feedback", { ...payload, guest_id: selected.id });
+        toastSuccess("Feedback added");
+      }
+      setFbModal(null);
+      await loadFeedbacks();
+    } catch (err) {
+      toastError(err, "Could not save feedback");
+    }
+  }
+
+  async function confirmDeleteFeedback() {
+    if (!fbDelete) return;
+    try {
+      await client.delete(`/api/feedback/${fbDelete.id}`);
+      setFbDelete(null);
+      toastSuccess("Feedback deleted");
+      await loadFeedbacks();
+    } catch (err) {
+      setFbDelete(null);
+      toastError(err, "Could not delete feedback");
     }
   }
 
@@ -320,9 +392,14 @@ export default function Guests() {
                   </div>
                 </div>
                 <div className="ui-row-actions">
-                  <button type="button" className="ui-btn-sm ui-btn-ghost" onClick={() => navigate("/front-desk")}>
+                  <button type="button" className="ui-btn-sm ui-btn-ghost" onClick={() => navigate(`/front-desk?guest=${selected.id}`)}>
                     <CalendarPlus size={14} /> Book Stay
                   </button>
+                  {canDelete && (
+                    <button type="button" className="ui-btn-sm danger-outline-btn" onClick={() => setConfirmDelete(true)}>
+                      <Trash2 size={14} /> Delete
+                    </button>
+                  )}
                   <button type="button" className="ui-btn-sm" onClick={startEdit}>
                     <Pencil size={14} /> Edit
                   </button>
@@ -364,17 +441,58 @@ export default function Guests() {
                 </div>
 
                 {!historyView ? (
-                  <div className="ui-info-grid">
-                    <div><div className="ui-info-label">Phone</div><div className="ui-info-val">{selected.phone || "—"}</div></div>
-                    <div><div className="ui-info-label">Email</div><div className="ui-info-val">{selected.email || "—"}</div></div>
-                    <div>
-                      <div className="ui-info-label">ID Proof</div>
-                      <div className="ui-info-val">{selected.id_proof_type ? `${selected.id_proof_type}: ${selected.id_proof_number || "—"}` : "—"}</div>
+                  <>
+                    <div className="ui-info-grid">
+                      <div><div className="ui-info-label">Phone</div><div className="ui-info-val">{selected.phone || "—"}</div></div>
+                      <div><div className="ui-info-label">Email</div><div className="ui-info-val">{selected.email || "—"}</div></div>
+                      <div>
+                        <div className="ui-info-label">ID Proof</div>
+                        <div className="ui-info-val">{selected.id_proof_type ? `${selected.id_proof_type}: ${selected.id_proof_number || "—"}` : "—"}</div>
+                      </div>
+                      <div><div className="ui-info-label">Company</div><div className="ui-info-val">{selected.company_name || "—"}</div></div>
+                      <div style={{ gridColumn: "span 2" }}><div className="ui-info-label">Address</div><div className="ui-info-val">{selected.address || "—"}</div></div>
+                      <div style={{ gridColumn: "span 2" }}><div className="ui-info-label">Preferences &amp; Notes</div><div className="ui-info-val">{selected.preferences || "—"}</div></div>
                     </div>
-                    <div><div className="ui-info-label">Company</div><div className="ui-info-val">{selected.company_name || "—"}</div></div>
-                    <div style={{ gridColumn: "span 2" }}><div className="ui-info-label">Address</div><div className="ui-info-val">{selected.address || "—"}</div></div>
-                    <div style={{ gridColumn: "span 2" }}><div className="ui-info-label">Preferences &amp; Notes</div><div className="ui-info-val">{selected.preferences || "—"}</div></div>
-                  </div>
+
+                    <div className="ui-card">
+                      <div className="ui-card-head">
+                        <h4 className="ui-card-title" style={{ fontSize: 13.5 }}><Star size={15} /> Guest Feedback</h4>
+                        <button
+                          type="button"
+                          className="ui-btn-sm ui-btn-ghost"
+                          onClick={() => setFbModal({ booking_id: stays[0]?.id ? String(stays[0].id) : "", rating: 5, comments: "" })}
+                        >
+                          <MessageSquarePlus size={14} /> Add Feedback
+                        </button>
+                      </div>
+                      <div style={{ padding: 12, display: "flex", flexDirection: "column", gap: 8 }}>
+                        {feedbacks.filter((f) => f.guest_id === selected.id).map((fb) => (
+                          <div key={fb.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 10, padding: "10px 12px", borderRadius: 10, background: "var(--bg-subtle)" }}>
+                            <div>
+                              <div style={{ fontWeight: 700, fontSize: 13 }}>
+                                {"★".repeat(fb.rating || 0)}{"☆".repeat(Math.max(0, 5 - (fb.rating || 0)))}
+                                {fb.booking_code && <span className="muted" style={{ fontWeight: 500, marginLeft: 8, fontSize: 12 }}>{fb.booking_code}</span>}
+                              </div>
+                              {fb.comments && <div style={{ fontSize: 13, marginTop: 4 }}>{fb.comments}</div>}
+                            </div>
+                            <div className="ui-row-actions">
+                              <button type="button" className="ui-btn-sm ui-btn-ghost" onClick={() => setFbModal({ id: fb.id, booking_id: fb.booking_id ? String(fb.booking_id) : "", rating: fb.rating || 5, comments: fb.comments || "" })}>
+                                <Pencil size={12} />
+                              </button>
+                              {canDelete && (
+                                <button type="button" className="ui-btn-sm ui-btn-ghost" style={{ color: "var(--danger-solid)" }} onClick={() => setFbDelete(fb)}>
+                                  <Trash2 size={12} />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                        {feedbacks.filter((f) => f.guest_id === selected.id).length === 0 && (
+                          <div className="muted" style={{ fontSize: 12.5, textAlign: "center", padding: 8 }}>No feedback recorded yet.</div>
+                        )}
+                      </div>
+                    </div>
+                  </>
                 ) : (
                   <div className="ui-card" style={{ flex: 1 }}>
                     <div className="ui-card-head">
@@ -426,6 +544,62 @@ export default function Guests() {
       >
         {renderFormFields("add-guest-form", (e) => saveGuest(e, false))}
       </Modal>
+
+      <Modal
+        open={Boolean(fbModal)}
+        onClose={() => setFbModal(null)}
+        title={fbModal?.id ? "Edit Feedback" : "Add Guest Feedback"}
+        size="sm"
+        footer={
+          <>
+            <button type="button" className="ui-btn-ghost" onClick={() => setFbModal(null)}>Cancel</button>
+            <button type="submit" form="fb-form">Save Feedback</button>
+          </>
+        }
+      >
+        {fbModal && (
+          <form id="fb-form" onSubmit={saveFeedback} className="ui-form-grid">
+            <div className="ui-field">
+              <label>Rating (1–5)</label>
+              <select value={fbModal.rating} onChange={(e) => setFbModal({ ...fbModal, rating: Number(e.target.value) })}>
+                {[5, 4, 3, 2, 1].map((n) => <option key={n} value={n}>{n} Star{n > 1 ? "s" : ""}</option>)}
+              </select>
+            </div>
+            <div className="ui-field">
+              <label>Stay (optional)</label>
+              <select value={fbModal.booking_id} onChange={(e) => setFbModal({ ...fbModal, booking_id: e.target.value })}>
+                <option value="">General</option>
+                {stays.map((b) => <option key={b.id} value={b.id}>{b.booking_code}</option>)}
+              </select>
+            </div>
+            <div className="ui-field span-2">
+              <label>Comments</label>
+              <textarea rows={3} value={fbModal.comments} onChange={(e) => setFbModal({ ...fbModal, comments: e.target.value })} placeholder="Guest remarks…" />
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      <ConfirmDialog
+        open={confirmDelete}
+        title="Delete Guest"
+        message={`Delete "${selected?.full_name}"? Guests with bookings on record cannot be deleted.`}
+        confirmLabel="Delete"
+        danger
+        busy={busy}
+        onConfirm={performDeleteGuest}
+        onCancel={() => setConfirmDelete(false)}
+      />
+
+      <ConfirmDialog
+        open={Boolean(fbDelete)}
+        title="Delete Feedback"
+        message="Remove this feedback entry?"
+        confirmLabel="Delete"
+        danger
+        onConfirm={confirmDeleteFeedback}
+        onCancel={() => setFbDelete(null)}
+      />
     </div>
   );
 }

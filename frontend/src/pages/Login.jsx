@@ -30,8 +30,8 @@ export default function Login() {
     }
     setSubmitting(true);
     try {
-      await login(username.trim(), password);
-      navigate("/");
+      const loggedIn = await login(username.trim(), password);
+      navigate(loggedIn?.role === "housekeeping" ? "/housekeeping" : "/");
     } catch (err) {
       setError(errorMessage(err, "Invalid username or password"));
     } finally {

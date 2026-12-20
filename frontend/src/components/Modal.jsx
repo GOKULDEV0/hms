@@ -2,9 +2,7 @@ import { X } from "lucide-react";
 import useEscapeKey from "../hooks/useEscapeKey";
 
 export default function Modal({ open, onClose, title, size = "", footer, children }) {
-  useEscapeKey(() => {
-    if (open) onClose?.();
-  });
+  useEscapeKey(() => onClose?.(), Boolean(open));
 
   if (!open) return null;
 

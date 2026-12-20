@@ -15,6 +15,7 @@ import {
   Wrench,
 } from "lucide-react";
 import client from "../api/client";
+import { useAuth } from "../context/AuthContext";
 import { localDateISO, money } from "../utils/format";
 import { errorMessage } from "../utils/errors";
 import PageTitle from "../components/PageTitle";
@@ -42,6 +43,8 @@ function initialsOf(name) {
 }
 
 export default function Dashboard() {
+  const { user } = useAuth();
+  const canSeeFinance = ["admin", "manager"].includes(user?.role);
   const [summary, setSummary] = useState(null);
   const [summaryError, setSummaryError] = useState("");
   const [preset, setPreset] = useState("14d");
@@ -83,14 +86,15 @@ export default function Dashboard() {
     }
     try {
       const params = { from_date: range.from, to_date: range.to };
-      const [occ, rev, day] = await Promise.all([
+      const reqs = [
         client.get("/api/reports/occupancy", { params }),
-        client.get("/api/reports/revenue", { params }),
         client.get("/api/reports/daily", { params }),
-      ]);
-      setOccupancy(occ.data);
-      setRevenue(rev.data);
-      setDaily(day.data);
+      ];
+      if (canSeeFinance) reqs.push(client.get("/api/reports/revenue", { params }));
+      const results = await Promise.all(reqs);
+      setOccupancy(results[0].data);
+      setDaily(results[1].data);
+      setRevenue(canSeeFinance ? results[2].data : null);
     } catch (err) {
       setError(errorMessage(err, "Could not load trends for this period"));
     }

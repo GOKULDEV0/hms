@@ -79,7 +79,8 @@ class Space(Base):
     is_bookable = Column(Boolean, default=True)    # rooms are bookable; halls/bathrooms generally are not
 
     house = relationship("House", back_populates="spaces")
-    children = relationship("Space", remote_side=[id])
+    parent = relationship("Space", remote_side=[id], back_populates="children")
+    children = relationship("Space", back_populates="parent")
 
 
 # ---------- Companies (corporate accounts) ----------
@@ -155,6 +156,9 @@ class GuestFeedback(Base):
     comments = Column(Text, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
+    guest = relationship("Guest")
+    booking = relationship("Booking")
+
 
 # ---------- Bookings ----------
 
@@ -185,6 +189,9 @@ class Booking(Base):
     stay_amount = Column(Float, nullable=True)  # total room charge typed in directly at booking
     group_code = Column(String, nullable=True)  # shared by the per-room bookings of one whole-house booking
     bill_mode = Column(String, nullable=True)   # "unified" (one bill for the group) or "separate"
+    adults = Column(Integer, default=1)
+    children = Column(Integer, default=0)
+    notes = Column(Text, nullable=True)
     actual_check_in = Column(DateTime, nullable=True)
     actual_check_out = Column(DateTime, nullable=True)
     status = Column(Enum(BookingStatus), nullable=False, default=BookingStatus.booked)
@@ -276,6 +283,7 @@ class Payment(Base):
     amount = Column(Float, nullable=False)
     mode = Column(Enum(PaymentMode), nullable=False)
     reference = Column(String, nullable=True)
+    notes = Column(Text, nullable=True)
     paid_at = Column(DateTime, default=datetime.utcnow)
 
     bill = relationship("Bill", back_populates="payments")
@@ -298,6 +306,8 @@ class HousekeepingTask(Base):
     status = Column(Enum(HousekeepingStatus), default=HousekeepingStatus.pending)
     checklist_json = Column(Text, nullable=True)
     notes = Column(Text, nullable=True)
+    priority = Column(String, default="normal")
+    due_date = Column(Date, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
     completed_at = Column(DateTime, nullable=True)
 
@@ -316,6 +326,9 @@ class LinenLog(Base):
     sent_at = Column(DateTime, default=datetime.utcnow)
     returned_at = Column(DateTime, nullable=True)
     assigned_to = Column(Integer, ForeignKey("employees.id"), nullable=True)
+    vendor_name = Column(String, nullable=True)
+    cost = Column(Float, nullable=True)
+    notes = Column(Text, nullable=True)
 
     space = relationship("Space")
     employee = relationship("Employee")
@@ -333,6 +346,7 @@ class Employee(Base):
     phone = Column(String, nullable=True)
     salary = Column(Float, nullable=True)
     joining_date = Column(Date, nullable=True)
+    is_active = Column(Boolean, default=True)
 
 
 class AttendanceStatus(str, enum.Enum):
@@ -360,6 +374,9 @@ class SalaryPayment(Base):
     month = Column(String, nullable=False)  # "2026-12"
     amount = Column(Float, nullable=False)
     advance_deducted = Column(Float, default=0)
+    mode = Column(String, nullable=True)
+    reference = Column(String, nullable=True)
+    notes = Column(Text, nullable=True)
     paid_at = Column(DateTime, default=datetime.utcnow)
 
 
@@ -372,6 +389,7 @@ class InventoryItem(Base):
     name = Column(String, nullable=False)
     unit = Column(String, nullable=True)
     min_threshold = Column(Float, default=0)
+    is_active = Column(Boolean, default=True)
 
 
 class StockTxnType(str, enum.Enum):
@@ -390,6 +408,8 @@ class StockTransaction(Base):
     qty = Column(Float, nullable=True)
     cost = Column(Float, nullable=True)
     note = Column(String, nullable=True)
+    vendor_name = Column(String, nullable=True)
+    reference = Column(String, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
 
@@ -431,6 +451,9 @@ class MaintenanceRequest(Base):
     status = Column(Enum(MaintenanceStatus), default=MaintenanceStatus.reported)
     assigned_to = Column(Integer, ForeignKey("employees.id"), nullable=True)
     vendor_name = Column(String, nullable=True)
+    priority = Column(String, default="normal")
+    repair_cost = Column(Float, nullable=True)
+    resolution_notes = Column(Text, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
     resolved_at = Column(DateTime, nullable=True)
 
@@ -452,6 +475,7 @@ class Asset(Base):
     warranty_number = Column(String, nullable=True)
     serial_number = Column(String, nullable=True)
     notes = Column(Text, nullable=True)
+    is_active = Column(Boolean, default=True)
 
     space = relationship("Space")
 
@@ -465,6 +489,7 @@ class MenuItem(Base):
     name = Column(String, nullable=False)
     price = Column(Float, nullable=False)
     category = Column(String, nullable=True)
+    is_available = Column(Boolean, default=True)
 
 
 class RestaurantOrder(Base):
@@ -475,6 +500,7 @@ class RestaurantOrder(Base):
     table_no = Column(String, nullable=True)
     status = Column(String, default="open")
     taken_by = Column(Integer, ForeignKey("employees.id"), nullable=True)
+    notes = Column(Text, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
     items = relationship("RestaurantOrderItem", cascade="all, delete-orphan")
@@ -504,3 +530,21 @@ class Notification(Base):
     related_id = Column(Integer, nullable=True)
     is_read = Column(Boolean, default=False)
     created_at = Column(DateTime, default=datetime.utcnow)
+
+
+# ---------- App Settings (Hotel Profile) ----------
+
+class AppSetting(Base):
+    __tablename__ = "app_settings"
+
+    id = Column(Integer, primary_key=True)
+    hotel_name = Column(String, nullable=False, default="Rockfort Hotel")
+    address = Column(Text, nullable=True)
+    phone = Column(String, nullable=True)
+    email = Column(String, nullable=True)
+    gstin = Column(String, nullable=True)
+    currency_symbol = Column(String, nullable=False, default="₹")
+    timezone = Column(String, nullable=False, default="Asia/Kolkata")
+    workday_hours = Column(Float, nullable=False, default=8.0)
+    default_checklist_json = Column(Text, nullable=True)
+    invoice_footer = Column(Text, nullable=True)

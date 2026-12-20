@@ -89,7 +89,7 @@ def recompute_bill(db: Session, bill: models.Bill, booking: models.Booking, refr
     paid_total = (bill.advance_paid or 0) + sum(p.amount for p in bill.payments)
     bill.balance_due = round(bill.total_amount - paid_total, 2)
 
-    if bill.balance_due <= 0:
+    if bill.balance_due <= 0 and (bill.total_amount > 0 or paid_total > 0):
         bill.status = models.BillStatus.paid
     elif paid_total > 0:
         bill.status = models.BillStatus.partial

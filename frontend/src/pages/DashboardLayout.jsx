@@ -8,6 +8,7 @@ import {
   CalendarCheck,
   ChevronsLeft,
   ChevronsRight,
+  KeyRound,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -15,6 +16,7 @@ import {
   Package,
   Plus,
   Receipt,
+  Settings,
   ShieldCheck,
   Sparkles,
   Sun,
@@ -25,7 +27,10 @@ import {
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import NotificationBell from "../components/NotificationBell";
-import ErrorToast from "../components/ErrorToast";
+import ErrorToast, { toastError, toastSuccess } from "../components/ErrorToast";
+import Modal from "../components/Modal";
+import api from "../api/client";
+import { errorMessage } from "../utils/errors";
 
 const NAV_GROUPS = [
   {
@@ -64,6 +69,7 @@ const NAV_GROUPS = [
       { to: "/houses", label: "Houses & Rooms", icon: Building2 },
       { to: "/staff", label: "Staff & Payroll", icon: BedDouble, roles: ["admin", "manager"] },
       { to: "/users", label: "Users & Access", icon: ShieldCheck, roles: ["admin"] },
+      { to: "/settings", label: "Settings", icon: Settings, roles: ["admin", "manager"] },
     ],
   },
 ];
@@ -78,6 +84,39 @@ export default function DashboardLayout() {
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem(SIDEBAR_KEY) === "1");
   const [mobileOpen, setMobileOpen] = useState(false);
   const [theme, setTheme] = useState(() => localStorage.getItem(THEME_KEY) || "light");
+  const [pwOpen, setPwOpen] = useState(false);
+  const [pwForm, setPwForm] = useState({ current_password: "", new_password: "", confirm: "" });
+  const [pwError, setPwError] = useState("");
+  const [pwSaving, setPwSaving] = useState(false);
+
+  async function submitPasswordChange(e) {
+    e.preventDefault();
+    setPwError("");
+    if (pwForm.new_password.length < 6) {
+      setPwError("New password must be at least 6 characters.");
+      return;
+    }
+    if (pwForm.new_password !== pwForm.confirm) {
+      setPwError("New passwords do not match.");
+      return;
+    }
+    setPwSaving(true);
+    try {
+      await api.post("/api/auth/change-password", {
+        current_password: pwForm.current_password,
+        new_password: pwForm.new_password,
+      });
+      setPwOpen(false);
+      setPwForm({ current_password: "", new_password: "", confirm: "" });
+      toastSuccess("Password updated");
+    } catch (err) {
+      const msg = errorMessage(err, "Could not update password");
+      setPwError(msg);
+      toastError(msg);
+    } finally {
+      setPwSaving(false);
+    }
+  }
 
   useEffect(() => {
     localStorage.setItem(SIDEBAR_KEY, collapsed ? "1" : "0");
@@ -168,6 +207,21 @@ export default function DashboardLayout() {
             </span>
             <span className="nav-label">{theme === "dark" ? "Light Mode" : "Dark Mode"}</span>
           </button>
+          <button
+            type="button"
+            className="sidebar-tool"
+            title="Change password"
+            onClick={() => {
+              setPwError("");
+              setPwForm({ current_password: "", new_password: "", confirm: "" });
+              setPwOpen(true);
+            }}
+          >
+            <span className="nav-abbr" aria-hidden="true">
+              <KeyRound size={17} />
+            </span>
+            <span className="nav-label">Change Password</span>
+          </button>
           <button type="button" className="sidebar-tool" title="Sign out" onClick={handleLogout}>
             <span className="nav-abbr" aria-hidden="true">
               <LogOut size={17} />
@@ -210,6 +264,36 @@ export default function DashboardLayout() {
           <Outlet />
         </div>
       </main>
+      <Modal
+        open={pwOpen}
+        onClose={() => setPwOpen(false)}
+        title="Change Password"
+        size="sm"
+        footer={
+          <>
+            <button type="button" className="secondary-btn" onClick={() => setPwOpen(false)}>Cancel</button>
+            <button type="submit" form="change-pw-form" className="btn-primary" disabled={pwSaving}>
+              {pwSaving ? "Saving…" : "Update Password"}
+            </button>
+          </>
+        }
+      >
+        <form id="change-pw-form" onSubmit={submitPasswordChange} className="ui-form-grid">
+          {pwError && <div className="error-box full">{pwError}</div>}
+          <div className="ui-field full">
+            <label>Current Password</label>
+            <input type="password" required value={pwForm.current_password} onChange={(e) => setPwForm((f) => ({ ...f, current_password: e.target.value }))} />
+          </div>
+          <div className="ui-field full">
+            <label>New Password (min 6 chars)</label>
+            <input type="password" required minLength={6} value={pwForm.new_password} onChange={(e) => setPwForm((f) => ({ ...f, new_password: e.target.value }))} />
+          </div>
+          <div className="ui-field full">
+            <label>Confirm New Password</label>
+            <input type="password" required value={pwForm.confirm} onChange={(e) => setPwForm((f) => ({ ...f, confirm: e.target.value }))} />
+          </div>
+        </form>
+      </Modal>
       <ErrorToast />
     </div>
   );

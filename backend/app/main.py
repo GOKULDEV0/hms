@@ -9,16 +9,44 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from .database import Base, engine, SessionLocal
 from . import models
 from .security import hash_password
-from .routers import auth, houses, guests, bookings, billing, companies, employees, housekeeping, staff, inventory, maintenance, restaurant, reports, notifications, services
+from .routers import auth, houses, guests, bookings, billing, companies, employees, housekeeping, staff, inventory, maintenance, restaurant, reports, notifications, services, feedback, settings
 
 Base.metadata.create_all(bind=engine)
+
+
+_NEW_COLUMNS = [
+    ("bookings", "adults", "INTEGER DEFAULT 1", "INTEGER DEFAULT 1"),
+    ("bookings", "children", "INTEGER DEFAULT 0", "INTEGER DEFAULT 0"),
+    ("bookings", "notes", "TEXT", "TEXT"),
+    ("payments", "notes", "TEXT", "TEXT"),
+    ("housekeeping_tasks", "priority", "VARCHAR DEFAULT 'normal'", "VARCHAR DEFAULT 'normal'"),
+    ("housekeeping_tasks", "due_date", "DATE", "DATE"),
+    ("linen_logs", "vendor_name", "VARCHAR", "VARCHAR"),
+    ("linen_logs", "cost", "FLOAT", "DOUBLE PRECISION"),
+    ("linen_logs", "notes", "TEXT", "TEXT"),
+    ("employees", "is_active", "BOOLEAN DEFAULT 1", "BOOLEAN DEFAULT TRUE"),
+    ("salary_payments", "mode", "VARCHAR", "VARCHAR"),
+    ("salary_payments", "reference", "VARCHAR", "VARCHAR"),
+    ("salary_payments", "notes", "TEXT", "TEXT"),
+    ("inventory_items", "is_active", "BOOLEAN DEFAULT 1", "BOOLEAN DEFAULT TRUE"),
+    ("stock_transactions", "vendor_name", "VARCHAR", "VARCHAR"),
+    ("stock_transactions", "reference", "VARCHAR", "VARCHAR"),
+    ("maintenance_requests", "priority", "VARCHAR DEFAULT 'normal'", "VARCHAR DEFAULT 'normal'"),
+    ("maintenance_requests", "repair_cost", "FLOAT", "DOUBLE PRECISION"),
+    ("maintenance_requests", "resolution_notes", "TEXT", "TEXT"),
+    ("assets", "is_active", "BOOLEAN DEFAULT 1", "BOOLEAN DEFAULT TRUE"),
+    ("menu_items", "is_available", "BOOLEAN DEFAULT 1", "BOOLEAN DEFAULT TRUE"),
+    ("restaurant_orders", "notes", "TEXT", "TEXT"),
+]
 
 
 def _migrate_schema():
     """Add columns introduced after the DB file was first created (no Alembic in this project)."""
     if engine.dialect.name != "sqlite":
-        # A fresh Postgres database gets every table with every column from create_all above,
-        # and the PRAGMA-based checks below only exist in SQLite.
+        with engine.connect() as conn:
+            for table, col, _sq_type, pg_type in _NEW_COLUMNS:
+                conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {col} {pg_type}")
+            conn.commit()
         return
     with engine.connect() as conn:
         guest_cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(guests)")}
@@ -81,6 +109,13 @@ def _migrate_schema():
         linen_cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(linen_logs)")}
         if "assigned_to" not in linen_cols:
             conn.exec_driver_sql("ALTER TABLE linen_logs ADD COLUMN assigned_to INTEGER REFERENCES employees(id)")
+        cols_cache = {}
+        for table, col, sq_type, _pg_type in _NEW_COLUMNS:
+            if table not in cols_cache:
+                cols_cache[table] = {row[1] for row in conn.exec_driver_sql(f"PRAGMA table_info({table})")}
+            if col not in cols_cache[table]:
+                conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {col} {sq_type}")
+                cols_cache[table].add(col)
         conn.commit()
 
 
@@ -152,6 +187,8 @@ app.include_router(restaurant.router)
 app.include_router(reports.router)
 app.include_router(notifications.router)
 app.include_router(services.router)
+app.include_router(feedback.router)
+app.include_router(settings.router)
 
 
 @app.get("/api/health")
