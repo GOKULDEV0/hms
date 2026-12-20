@@ -1,15 +1,22 @@
 import json
+from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from .. import models, schemas
 from ..database import get_db
-from ..deps import get_current_user
+from ..deps import get_current_user, require_roles
 from ..schemas import DEFAULT_CHECKLIST
+from ..service_logic import run_auto_assign
 from ..timeutil import hotel_now
 
 router = APIRouter(prefix="/api/housekeeping", tags=["housekeeping"])
+
+
+def _linked_employee_id(db: Session, user: models.User) -> int | None:
+    emp = db.query(models.Employee.id).filter(models.Employee.user_id == user.id).first()
+    return emp[0] if emp else None
 
 
 def _task_to_out(task: models.HousekeepingTask) -> schemas.HousekeepingTaskOut:
@@ -39,14 +46,35 @@ def _check_employee(db: Session, employee_id: int | None):
         raise HTTPException(status_code=404, detail="Employee not found")
 
 
+@router.post("/auto-assign")
+def trigger_auto_assign(
+    on_date: date | None = None,
+    db: Session = Depends(get_db),
+    _=Depends(require_roles("admin", "manager")),
+):
+    target_date = on_date or hotel_now().date()
+    return run_auto_assign(db, target_date, force=True)
+
+
 @router.get("/tasks", response_model=list[schemas.HousekeepingTaskOut])
 def list_tasks(
     house_id: int | None = None,
     status: models.HousekeepingStatus | None = None,
     db: Session = Depends(get_db),
-    _=Depends(get_current_user),
+    current_user: models.User = Depends(get_current_user),
 ):
+    # On-demand daily trigger if past auto_assign_time and today hasn't run yet.
+    try:
+        run_auto_assign(db, hotel_now().date(), force=False)
+    except Exception:
+        db.rollback()
+
     query = db.query(models.HousekeepingTask).join(models.Space)
+    if current_user.role == models.UserRole.housekeeping:
+        emp_id = _linked_employee_id(db, current_user)
+        if emp_id is None:
+            return []
+        query = query.filter(models.HousekeepingTask.assigned_to == emp_id)
     if house_id:
         query = query.filter(models.Space.house_id == house_id)
     if status:
@@ -81,10 +109,20 @@ def create_task(payload: schemas.HousekeepingTaskCreate, db: Session = Depends(g
 
 
 @router.patch("/tasks/{task_id}", response_model=schemas.HousekeepingTaskOut)
-def update_task(task_id: int, payload: schemas.HousekeepingTaskUpdate, db: Session = Depends(get_db), _=Depends(get_current_user)):
+def update_task(
+    task_id: int,
+    payload: schemas.HousekeepingTaskUpdate,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
+):
     task = db.query(models.HousekeepingTask).filter(models.HousekeepingTask.id == task_id).first()
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
+
+    if current_user.role == models.UserRole.housekeeping:
+        emp_id = _linked_employee_id(db, current_user)
+        if emp_id is None or task.assigned_to != emp_id:
+            raise HTTPException(status_code=403, detail="You can only update tasks assigned to you")
 
     fields = payload.model_fields_set
     if "space_id" in fields and payload.space_id is not None:
@@ -92,7 +130,7 @@ def update_task(task_id: int, payload: schemas.HousekeepingTaskUpdate, db: Sessi
         if not space:
             raise HTTPException(status_code=404, detail="Room/space not found")
         task.space_id = payload.space_id
-    if "assigned_to" in fields:
+    if "assigned_to" in fields and current_user.role != models.UserRole.housekeeping:
         _check_employee(db, payload.assigned_to)
         task.assigned_to = payload.assigned_to
     if "notes" in fields:
@@ -116,7 +154,7 @@ def update_task(task_id: int, payload: schemas.HousekeepingTaskUpdate, db: Sessi
 
 
 @router.delete("/tasks/{task_id}")
-def delete_task(task_id: int, db: Session = Depends(get_db), _=Depends(get_current_user)):
+def delete_task(task_id: int, db: Session = Depends(get_db), _=Depends(require_roles("admin", "manager", "receptionist"))):
     task = db.query(models.HousekeepingTask).filter(models.HousekeepingTask.id == task_id).first()
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
@@ -149,8 +187,13 @@ def _linen_to_out(log: models.LinenLog) -> schemas.LinenLogOut:
 
 
 @router.get("/linen", response_model=list[schemas.LinenLogOut])
-def list_linen(house_id: int | None = None, db: Session = Depends(get_db), _=Depends(get_current_user)):
+def list_linen(house_id: int | None = None, db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
     query = db.query(models.LinenLog)
+    if current_user.role == models.UserRole.housekeeping:
+        emp_id = _linked_employee_id(db, current_user)
+        if emp_id is None:
+            return []
+        query = query.filter(models.LinenLog.assigned_to == emp_id)
     if house_id:
         query = query.join(models.Space).filter(models.Space.house_id == house_id)
     return [_linen_to_out(log) for log in query.order_by(models.LinenLog.id.desc()).all()]
@@ -201,18 +244,16 @@ def update_linen(log_id: int, payload: schemas.LinenLogUpdate, db: Session = Dep
         if not name:
             raise HTTPException(status_code=400, detail="Linen item name cannot be blank")
         log.item = name
-    if "qty_sent" in fields:
-        if payload.qty_sent is None or payload.qty_sent <= 0:
+    if "qty_sent" in fields and payload.qty_sent is not None:
+        if payload.qty_sent <= 0:
             raise HTTPException(status_code=400, detail="Quantity sent must be greater than zero")
         log.qty_sent = payload.qty_sent
-    if "qty_returned" in fields:
-        val = 0 if payload.qty_returned is None else payload.qty_returned
-        if val < 0 or val > (log.qty_sent or 0):
-            raise HTTPException(status_code=400, detail=f"Returned quantity must be between 0 and {log.qty_sent or 0}")
-        log.qty_returned = val
-        log.returned_at = hotel_now() if val > 0 else None
-    elif (log.qty_returned or 0) > (log.qty_sent or 0):
-        raise HTTPException(status_code=400, detail="Quantity sent cannot be less than quantity already returned")
+    if "qty_returned" in fields and payload.qty_returned is not None:
+        if payload.qty_returned < 0:
+            raise HTTPException(status_code=400, detail="Quantity returned cannot be negative")
+        log.qty_returned = payload.qty_returned
+        if payload.qty_returned >= log.qty_sent:
+            log.returned_at = log.returned_at or hotel_now()
     if "assigned_to" in fields:
         _check_employee(db, payload.assigned_to)
         log.assigned_to = payload.assigned_to
@@ -229,32 +270,22 @@ def update_linen(log_id: int, payload: schemas.LinenLogUpdate, db: Session = Dep
     return _linen_to_out(log)
 
 
-@router.delete("/linen/{log_id}")
-def delete_linen(log_id: int, db: Session = Depends(get_db), _=Depends(get_current_user)):
-    log = db.query(models.LinenLog).filter(models.LinenLog.id == log_id).first()
-    if not log:
-        raise HTTPException(status_code=404, detail="Linen log not found")
-    db.delete(log)
-    db.commit()
-    return {"ok": True}
-
-
 @router.patch("/linen/{log_id}/return", response_model=schemas.LinenLogOut)
 def return_linen(log_id: int, payload: schemas.LinenReturn, db: Session = Depends(get_db), _=Depends(get_current_user)):
     log = db.query(models.LinenLog).filter(models.LinenLog.id == log_id).first()
     if not log:
         raise HTTPException(status_code=404, detail="Linen log not found")
-    if payload.qty_returned < 0 or payload.qty_returned > (log.qty_sent or 0):
-        raise HTTPException(status_code=400, detail=f"Returned quantity must be between 0 and {log.qty_sent or 0}")
+    if payload.qty_returned < 0:
+        raise HTTPException(status_code=400, detail="Returned quantity cannot be negative")
     log.qty_returned = payload.qty_returned
-    log.returned_at = hotel_now() if payload.qty_returned > 0 else None
+    log.returned_at = hotel_now()
     db.commit()
     db.refresh(log)
     return _linen_to_out(log)
 
 
 @router.patch("/linen/{log_id}/assign", response_model=schemas.LinenLogOut)
-def assign_linen(log_id: int, payload: schemas.LinenAssign, db: Session = Depends(get_db), _=Depends(get_current_user)):
+def assign_linen(log_id: int, payload: schemas.LinenAssign, db: Session = Depends(get_db), _=Depends(require_roles("admin", "manager", "receptionist"))):
     log = db.query(models.LinenLog).filter(models.LinenLog.id == log_id).first()
     if not log:
         raise HTTPException(status_code=404, detail="Linen log not found")
@@ -263,3 +294,13 @@ def assign_linen(log_id: int, payload: schemas.LinenAssign, db: Session = Depend
     db.commit()
     db.refresh(log)
     return _linen_to_out(log)
+
+
+@router.delete("/linen/{log_id}")
+def delete_linen(log_id: int, db: Session = Depends(get_db), _=Depends(require_roles("admin", "manager", "receptionist"))):
+    log = db.query(models.LinenLog).filter(models.LinenLog.id == log_id).first()
+    if not log:
+        raise HTTPException(status_code=404, detail="Linen log not found")
+    db.delete(log)
+    db.commit()
+    return {"ok": True}

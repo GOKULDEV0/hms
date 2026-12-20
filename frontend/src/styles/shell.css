@@ -267,6 +267,60 @@
   justify-content: center;
 }
 
+.sidebar-tools-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.sidebar-icon-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 36px;
+  width: 100%;
+  padding: 0;
+  margin: 0;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--sidebar-text);
+  cursor: pointer;
+  box-shadow: none;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.sidebar-icon-btn:hover {
+  background: var(--bg-sidebar-hover);
+  color: #ffffff;
+  box-shadow: none;
+}
+
+.sidebar-icon-btn.active {
+  background: var(--bg-sidebar-active);
+  color: #ffffff;
+  border-color: transparent;
+}
+
+.sidebar-icon-badge {
+  position: absolute;
+  top: 3px;
+  right: 10px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 99px;
+  background: var(--danger-solid);
+  color: #fff;
+  font-size: 9.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+
 .sidebar-user {
   display: flex;
   align-items: center;
@@ -276,6 +330,29 @@
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.05);
   border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.sidebar-user-logout {
+  margin-left: auto;
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--sidebar-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: none;
+}
+
+.sidebar-user-logout:hover {
+  background: rgba(239, 68, 68, 0.18);
+  color: #fca5a5;
+  box-shadow: none;
 }
 
 .sidebar-avatar {
@@ -349,8 +426,24 @@
 }
 
 .app-shell.sidebar-collapsed .sidebar-user {
+  flex-direction: column;
+  gap: 6px;
   background: transparent;
   border-color: transparent;
+}
+
+.app-shell.sidebar-collapsed .sidebar-tools-row {
+  grid-template-columns: 1fr;
+  gap: 4px;
+}
+
+.app-shell.sidebar-collapsed .sidebar-icon-badge {
+  top: 2px;
+  right: 4px;
+}
+
+.app-shell.sidebar-collapsed .sidebar-user-logout {
+  margin-left: 0;
 }
 
 .app-shell.sidebar-collapsed .sidebar-tool-badge {

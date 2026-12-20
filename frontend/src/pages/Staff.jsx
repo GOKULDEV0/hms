@@ -33,10 +33,19 @@ const PERIOD_OPTIONS = [
   { value: "range", label: "Date range" },
 ];
 
-const EMPTY_EMP_FORM = { full_name: "", role: "", phone: "", salary: "", joining_date: "", is_active: true };
+const EMPTY_EMP_FORM = {
+  full_name: "", role: "", phone: "", salary: "", joining_date: "", user_id: "",
+  is_active: true, is_housekeeping_duty: false,
+};
 
 function isoOf(d) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+function localDateTimeVal(dt) {
+  const d = dt ? new Date(dt) : new Date();
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 function todayStr() { return isoOf(new Date()); }
 function currentMonthStr() { return todayStr().slice(0, 7); }
@@ -54,12 +63,14 @@ const TABS = [
 export default function Staff() {
   const [tab, setTab] = useState("employees");
   const [employees, setEmployees] = useState([]);
+  const [users, setUsers] = useState([]);
   const [settings, setSettings] = useState(null);
   const [error, setError] = useState("");
 
   useEffect(() => {
     loadEmployees();
     client.get("/api/settings").then((r) => setSettings(r.data)).catch(() => {});
+    client.get("/api/auth/users").then((r) => setUsers(r.data)).catch(() => {});
   }, []);
 
   async function loadEmployees() {
@@ -85,7 +96,7 @@ export default function Staff() {
 
       {error && <div className="error-box">{error}</div>}
 
-      {tab === "employees" && <EmployeesTab employees={employees} reload={loadEmployees} />}
+      {tab === "employees" && <EmployeesTab employees={employees} users={users} reload={loadEmployees} />}
       {tab === "attendance" && <AttendanceTab employees={employees.filter((e) => e.is_active !== false)} />}
       {tab === "payroll" && <PayrollTab employees={employees} settings={settings} />}
       {tab === "worklog" && <WorkLogTab employees={employees} />}
@@ -95,7 +106,7 @@ export default function Staff() {
 
 // ---------- Employees ----------
 
-function EmployeesTab({ employees, reload }) {
+function EmployeesTab({ employees, users, reload }) {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState(null);
   const [form, setForm] = useState(EMPTY_EMP_FORM);
@@ -123,7 +134,9 @@ function EmployeesTab({ employees, reload }) {
       phone: e.phone || "",
       salary: e.salary ?? "",
       joining_date: e.joining_date || "",
+      user_id: e.user_id ? String(e.user_id) : "",
       is_active: e.is_active !== false,
+      is_housekeeping_duty: Boolean(e.is_housekeeping_duty),
     });
     setError("");
     setModalOpen(true);
@@ -137,12 +150,14 @@ function EmployeesTab({ employees, reload }) {
     }
     setError("");
     const payload = {
-      ...form,
       full_name: form.full_name.trim(),
       role: form.role.trim(),
+      phone: form.phone.trim() || null,
       salary: form.salary === "" ? null : Number(form.salary),
       joining_date: form.joining_date || null,
+      user_id: form.user_id ? Number(form.user_id) : null,
       is_active: Boolean(form.is_active),
+      is_housekeeping_duty: Boolean(form.is_housekeeping_duty),
     };
     try {
       if (editingId) {
@@ -208,7 +223,12 @@ function EmployeesTab({ employees, reload }) {
                       {e.full_name}
                     </div>
                   </td>
-                  <td><span className="role-chip">{e.role}</span></td>
+                  <td>
+                    <span className="role-chip">{e.role}</span>
+                    {e.is_housekeeping_duty && (
+                      <span className="status-badge status-checked_in" style={{ marginLeft: 6, fontSize: 10 }}>HK Duty</span>
+                    )}
+                  </td>
                   <td>{e.phone || "-"}</td>
                   <td className="num">{e.salary != null ? money(e.salary) : "-"}</td>
                   <td>{e.joining_date || "-"}</td>
@@ -263,9 +283,35 @@ function EmployeesTab({ employees, reload }) {
             <label>Monthly Salary (₹)</label>
             <input type="number" min="0" step="0.01" value={form.salary} onChange={(e) => setForm({ ...form, salary: e.target.value })} />
           </div>
-          <div className="ui-field span-2">
+          <div className="ui-field">
             <label>Joining Date</label>
             <CalendarPicker placeholder="Pick a date" value={form.joining_date} onChange={(v) => setForm({ ...form, joining_date: v })} />
+          </div>
+          {users.length > 0 && (
+            <div className="ui-field">
+              <label>Linked Login Account (optional)</label>
+              <CustomDropdown
+                allowCustom={false}
+                placeholder="No linked login"
+                value={form.user_id || ""}
+                options={[
+                  { value: "", label: "No linked login" },
+                  ...users.map((u) => ({ value: String(u.id), label: `${u.full_name} (@${u.username} · ${u.role})` })),
+                ]}
+                onChange={(v) => setForm({ ...form, user_id: v || "" })}
+              />
+            </div>
+          )}
+          <div className="ui-field span-2">
+            <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
+              <input
+                type="checkbox"
+                checked={Boolean(form.is_housekeeping_duty)}
+                onChange={(e) => setForm({ ...form, is_housekeeping_duty: e.target.checked })}
+                style={{ width: "auto" }}
+              />
+              Housekeeping Duty — include in daily automatic equal work split
+            </label>
           </div>
           {editingId && (
             <div className="ui-field span-2">
@@ -462,7 +508,7 @@ function PayrollTab({ employees, settings }) {
   const [search, setSearch] = useState("");
   const [expandedId, setExpandedId] = useState(null);
   const [payments, setPayments] = useState([]);
-  const [payForm, setPayForm] = useState({ amount: "", advance_deducted: "", mode: "", reference: "", notes: "" });
+  const [payForm, setPayForm] = useState({ amount: "", advance_deducted: "", mode: "", reference: "", notes: "", paid_at: "" });
   const [editingPay, setEditingPay] = useState(null);
   const [deletePayTarget, setDeletePayTarget] = useState(null);
   const [error, setError] = useState("");
@@ -498,7 +544,7 @@ function PayrollTab({ employees, settings }) {
     }
     setExpandedId(employeeId);
     setPayments([]);
-    setPayForm({ amount: "", advance_deducted: "", mode: "", reference: "", notes: "" });
+    setPayForm({ amount: "", advance_deducted: "", mode: "", reference: "", notes: "", paid_at: "" });
     setError("");
     await loadEmployeePayments(employeeId, month);
   }
@@ -518,8 +564,9 @@ function PayrollTab({ employees, settings }) {
         mode: payForm.mode.trim() || null,
         reference: payForm.reference.trim() || null,
         notes: payForm.notes.trim() || null,
+        paid_at: payForm.paid_at ? payForm.paid_at : null,
       });
-      setPayForm({ amount: "", advance_deducted: "", mode: "", reference: "", notes: "" });
+      setPayForm({ amount: "", advance_deducted: "", mode: "", reference: "", notes: "", paid_at: "" });
       toastSuccess("Salary payment recorded");
       await loadEmployeePayments(employeeId, month);
       await loadPayroll(month);
@@ -539,6 +586,7 @@ function PayrollTab({ employees, settings }) {
         mode: editingPay.mode.trim() || null,
         reference: editingPay.reference.trim() || null,
         notes: editingPay.notes.trim() || null,
+        paid_at: editingPay.paid_at ? editingPay.paid_at : null,
       });
       setEditingPay(null);
       toastSuccess("Payment updated");
@@ -664,18 +712,20 @@ function PayrollTab({ employees, settings }) {
                               onChange={(e) => setPayForm({ ...payForm, mode: e.target.value })} />
                             <input placeholder="Ref / note" value={payForm.reference}
                               onChange={(e) => setPayForm({ ...payForm, reference: e.target.value })} />
+                            <input type="datetime-local" title="Payment date & time (optional, defaults to now)" value={payForm.paid_at}
+                              onChange={(e) => setPayForm({ ...payForm, paid_at: e.target.value })} />
                             <button type="button" onClick={() => recordPayment(r.employee_id)}>Record payment</button>
                           </div>
                           <table className="staff-table staff-history">
-                            <thead><tr><th>Month</th><th className="num">Amount</th><th className="num">Advance deducted</th><th>Mode / Ref</th><th>Paid on</th><th></th></tr></thead>
+                            <thead><tr><th>Date &amp; Time</th><th>Month</th><th className="num">Amount</th><th className="num">Advance deducted</th><th>Mode / Ref</th><th></th></tr></thead>
                             <tbody>
                               {payments.map((p) => (
                                 <tr key={p.id}>
+                                  <td className="muted" style={{ whiteSpace: "nowrap", fontSize: 12.5 }}>{p.paid_at ? new Date(p.paid_at).toLocaleString("en-IN") : "—"}</td>
                                   <td>{p.month}</td>
                                   <td className="num">{money(p.amount)}</td>
                                   <td className="num">{money(p.advance_deducted)}</td>
                                   <td>{[p.mode, p.reference, p.notes].filter(Boolean).join(" · ") || "—"}</td>
-                                  <td>{new Date(p.paid_at).toLocaleDateString()}</td>
                                   <td className="staff-actions">
                                     <button
                                       type="button"
@@ -684,6 +734,7 @@ function PayrollTab({ employees, settings }) {
                                         id: p.id, month: p.month, amount: String(p.amount),
                                         advance_deducted: String(p.advance_deducted || 0),
                                         mode: p.mode || "", reference: p.reference || "", notes: p.notes || "",
+                                        paid_at: localDateTimeVal(p.paid_at),
                                       })}
                                     >
                                       <Pencil size={12} />
@@ -744,6 +795,10 @@ function PayrollTab({ employees, settings }) {
             <div className="ui-field">
               <label>Mode</label>
               <input value={editingPay.mode} onChange={(e) => setEditingPay({ ...editingPay, mode: e.target.value })} />
+            </div>
+            <div className="ui-field span-2">
+              <label>Paid Date &amp; Time</label>
+              <input type="datetime-local" value={editingPay.paid_at || ""} onChange={(e) => setEditingPay({ ...editingPay, paid_at: e.target.value })} />
             </div>
             <div className="ui-field span-2">
               <label>Reference</label>

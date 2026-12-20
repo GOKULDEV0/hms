@@ -419,6 +419,7 @@ class EmployeeCreate(BaseModel):
     joining_date: Optional[date] = None
     user_id: Optional[int] = None
     is_active: bool = True
+    is_housekeeping_duty: bool = False
 
 
 class EmployeeUpdate(BaseModel):
@@ -429,6 +430,7 @@ class EmployeeUpdate(BaseModel):
     joining_date: Optional[date] = None
     user_id: Optional[int] = None
     is_active: Optional[bool] = None
+    is_housekeeping_duty: Optional[bool] = None
 
 
 class EmployeeOut(BaseModel):
@@ -441,6 +443,7 @@ class EmployeeOut(BaseModel):
     salary: Optional[float]
     joining_date: Optional[date]
     is_active: bool = True
+    is_housekeeping_duty: bool = False
 
 
 class AttendanceEntry(BaseModel):
@@ -658,15 +661,18 @@ class StockTransactionOut(BaseModel):
 class MaintenanceRequestCreate(BaseModel):
     space_id: int
     asset_id: Optional[int] = None
+    category: Optional[str] = "General"
     issue: str
     assigned_to: Optional[int] = None
     vendor_name: Optional[str] = None
     priority: Optional[str] = "normal"
+    repair_cost: Optional[float] = None
 
 
 class MaintenanceRequestUpdate(BaseModel):
     space_id: Optional[int] = None
     asset_id: Optional[int] = None
+    category: Optional[str] = None
     issue: Optional[str] = None
     status: Optional[MaintenanceStatus] = None
     assigned_to: Optional[int] = None
@@ -683,6 +689,7 @@ class MaintenanceRequestOut(BaseModel):
     house_name: str
     asset_id: Optional[int] = None
     asset_name: Optional[str] = None
+    category: Optional[str] = "General"
     issue: str
     status: MaintenanceStatus
     assigned_to: Optional[int]
@@ -945,6 +952,8 @@ class AppSettingUpdate(BaseModel):
     currency_symbol: Optional[str] = None
     timezone: Optional[str] = None
     workday_hours: Optional[float] = None
+    day_cutoff_time: Optional[str] = None
+    auto_assign_time: Optional[str] = None
     default_checklist: Optional[List[str]] = None
     invoice_footer: Optional[str] = None
 
@@ -958,5 +967,8 @@ class AppSettingOut(BaseModel):
     currency_symbol: str = "₹"
     timezone: str = "Asia/Kolkata"
     workday_hours: float = 8.0
+    day_cutoff_time: str = "12:00"
+    auto_assign_time: str = "09:00"
+    last_auto_assign_date: Optional[date] = None
     default_checklist: List[str] = []
     invoice_footer: Optional[str] = None

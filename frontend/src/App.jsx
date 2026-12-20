@@ -16,6 +16,7 @@ import Reports from "./pages/Reports";
 import Dashboard from "./pages/Dashboard";
 import Users from "./pages/Users";
 import Settings from "./pages/Settings";
+import Notifications from "./pages/Notifications";
 
 function homeForRole(role) {
   return role === "housekeeping" ? "/housekeeping" : "/";
@@ -83,6 +84,7 @@ export default function App() {
             <Route path="reports" element={<RequireRole roles={["admin", "manager", "receptionist"]}><Reports /></RequireRole>} />
             <Route path="users" element={<RequireRole roles={["admin"]}><Users /></RequireRole>} />
             <Route path="settings" element={<RequireRole roles={["admin", "manager"]}><Settings /></RequireRole>} />
+            <Route path="notifications" element={<Notifications />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />

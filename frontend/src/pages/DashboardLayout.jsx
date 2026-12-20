@@ -209,45 +209,46 @@ export default function DashboardLayout() {
         </nav>
 
         <div className="sidebar-footer">
-          <NotificationBell variant="sidebar" />
-          <button
-            type="button"
-            className="sidebar-tool"
-            title={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
-            onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
-          >
-            <span className="nav-abbr" aria-hidden="true">
+          <div className="sidebar-tools-row" role="toolbar" aria-label="Quick actions">
+            <NotificationBell variant="sidebar-icon" />
+            <button
+              type="button"
+              className="sidebar-icon-btn"
+              aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+              title={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+              onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+            >
               {theme === "dark" ? <Sun size={17} /> : <Moon size={17} />}
-            </span>
-            <span className="nav-label">{theme === "dark" ? "Light Mode" : "Dark Mode"}</span>
-          </button>
-          <button
-            type="button"
-            className="sidebar-tool"
-            title="Change password"
-            onClick={() => {
-              setPwError("");
-              setPwForm({ current_password: "", new_password: "", confirm: "" });
-              setPwOpen(true);
-            }}
-          >
-            <span className="nav-abbr" aria-hidden="true">
+            </button>
+            <button
+              type="button"
+              className="sidebar-icon-btn"
+              aria-label="Change password"
+              title="Change password"
+              onClick={() => {
+                setPwError("");
+                setPwForm({ current_password: "", new_password: "", confirm: "" });
+                setPwOpen(true);
+              }}
+            >
               <KeyRound size={17} />
-            </span>
-            <span className="nav-label">Change Password</span>
-          </button>
-          <button type="button" className="sidebar-tool" title="Sign out" onClick={handleLogout}>
-            <span className="nav-abbr" aria-hidden="true">
-              <LogOut size={17} />
-            </span>
-            <span className="nav-label">Sign out</span>
-          </button>
+            </button>
+          </div>
           <div className="sidebar-user" title={`${user?.full_name || ""} (${role})`}>
             <span className="sidebar-avatar" aria-hidden="true">{initials}</span>
             <div className="sidebar-user-meta">
               <span className="sidebar-user-name">{user?.full_name || user?.username}</span>
               <span className="sidebar-user-role">{role}</span>
             </div>
+            <button
+              type="button"
+              className="sidebar-user-logout"
+              aria-label="Sign out"
+              title="Sign out"
+              onClick={handleLogout}
+            >
+              <LogOut size={16} />
+            </button>
           </div>
         </div>
       </aside>

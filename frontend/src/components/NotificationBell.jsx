@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { Bell, Trash2 } from "lucide-react";
 import client from "../api/client";
 import { toastError } from "./ErrorToast";
@@ -41,6 +41,7 @@ function linkForNotification(n) {
 
 export default function NotificationBell({ variant = "topbar" }) {
   const navigate = useNavigate();
+  const location = useLocation();
   const [notifications, setNotifications] = useState([]);
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [open, setOpen] = useState(false);
@@ -78,8 +79,11 @@ export default function NotificationBell({ variant = "topbar" }) {
   useEffect(() => {
     load();
     const interval = setInterval(load, 30000);
+    const onUpdated = () => load();
+    window.addEventListener("hms-notif-updated", onUpdated);
     return () => {
       clearInterval(interval);
+      window.removeEventListener("hms-notif-updated", onUpdated);
       clearTimeout(toastTimer.current);
     };
   }, []);
@@ -207,6 +211,26 @@ export default function NotificationBell({ variant = "topbar" }) {
       <strong>Alert:</strong> {toast.message}
     </div>
   );
+
+  if (variant === "sidebar-icon") {
+    const active = location.pathname === "/notifications";
+    return (
+      <>
+        <button
+          type="button"
+          className={`sidebar-icon-btn${active ? " active" : ""}`}
+          aria-label="Notifications"
+          aria-current={active ? "page" : undefined}
+          title={unreadCount > 0 ? `Notifications (${unreadCount} unread)` : "Notifications"}
+          onClick={() => navigate("/notifications")}
+        >
+          <Bell size={17} />
+          {unreadCount > 0 && <span className="sidebar-icon-badge">{unreadCount > 99 ? "99+" : unreadCount}</span>}
+        </button>
+        {toastEl}
+      </>
+    );
+  }
 
   if (variant === "sidebar") {
     return (

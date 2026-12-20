@@ -22,6 +22,7 @@ def _request_to_out(req: models.MaintenanceRequest) -> schemas.MaintenanceReques
         house_name=req.space.house.name,
         asset_id=req.asset_id,
         asset_name=req.asset.name if req.asset_id and req.asset else None,
+        category=req.category or "General",
         issue=req.issue,
         status=req.status,
         assigned_to=req.assigned_to,
@@ -65,13 +66,17 @@ def create_request(payload: schemas.MaintenanceRequestCreate, db: Session = Depe
     _check_employee(db, payload.assigned_to)
     if not (payload.issue or "").strip():
         raise HTTPException(status_code=400, detail="Issue description is required")
+    if payload.repair_cost is not None and payload.repair_cost < 0:
+        raise HTTPException(status_code=400, detail="Repair cost cannot be negative")
     req = models.MaintenanceRequest(
         space_id=payload.space_id,
         asset_id=payload.asset_id,
+        category=(payload.category or "General").strip() or "General",
         issue=payload.issue.strip(),
         assigned_to=payload.assigned_to,
         vendor_name=(payload.vendor_name or "").strip() or None,
         priority=payload.priority or "normal",
+        repair_cost=payload.repair_cost,
         created_at=hotel_now(),
     )
     db.add(req)
@@ -105,6 +110,8 @@ def update_request(request_id: int, payload: schemas.MaintenanceRequestUpdate, d
         if not issue:
             raise HTTPException(status_code=400, detail="Issue description cannot be blank")
         req.issue = issue
+    if "category" in fields:
+        req.category = (payload.category or "General").strip() or "General"
     if "assigned_to" in fields:
         _check_employee(db, payload.assigned_to)
         req.assigned_to = payload.assigned_to

@@ -363,6 +363,7 @@ class Employee(Base):
     salary = Column(Float, nullable=True)
     joining_date = Column(Date, nullable=True)
     is_active = Column(Boolean, default=True)
+    is_housekeeping_duty = Column(Boolean, default=False)
 
 
 class AttendanceStatus(str, enum.Enum):
@@ -463,6 +464,7 @@ class MaintenanceRequest(Base):
     id = Column(Integer, primary_key=True)
     space_id = Column(Integer, ForeignKey("spaces.id"), nullable=False)
     asset_id = Column(Integer, ForeignKey("assets.id"), nullable=True)
+    category = Column(String, nullable=True, default="General")
     issue = Column(Text, nullable=False)
     status = Column(Enum(MaintenanceStatus), default=MaintenanceStatus.reported)
     assigned_to = Column(Integer, ForeignKey("employees.id"), nullable=True)
@@ -562,5 +564,8 @@ class AppSetting(Base):
     currency_symbol = Column(String, nullable=False, default="₹")
     timezone = Column(String, nullable=False, default="Asia/Kolkata")
     workday_hours = Column(Float, nullable=False, default=8.0)
+    day_cutoff_time = Column(String, nullable=False, default="12:00")
+    auto_assign_time = Column(String, nullable=False, default="09:00")
+    last_auto_assign_date = Column(Date, nullable=True)
     default_checklist_json = Column(Text, nullable=True)
     invoice_footer = Column(Text, nullable=True)

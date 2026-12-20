@@ -16,8 +16,11 @@ def list_employees(db: Session = Depends(get_db), current_user: models.User = De
     # Keep staff dropdowns working for all roles without leaking salary/phone PII.
     return [
         schemas.EmployeeOut(
-            id=e.id, user_id=None, full_name=e.full_name, role=e.role,
-            phone=None, salary=None, joining_date=None, is_active=True if e.is_active is None else e.is_active,
+            id=e.id, user_id=e.user_id if e.user_id == current_user.id else None,
+            full_name=e.full_name, role=e.role,
+            phone=None, salary=None, joining_date=None,
+            is_active=True if e.is_active is None else e.is_active,
+            is_housekeeping_duty=bool(e.is_housekeeping_duty),
         )
         for e in employees
     ]

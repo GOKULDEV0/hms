@@ -123,7 +123,7 @@ function RoomsTab({ houses, tasks, onCreateTask }) {
   );
 }
 
-function WorkTab({ rows, employees, serviceDate, setServiceDate, onAssign, onStatus, onChecklist, onToggleDaily, onOpenReturn, onEditTask, onDeleteTask, onEditLinen, onDeleteLinen }) {
+function WorkTab({ rows, employees, isHousekeepingUser, unlinkedEmployee, serviceDate, setServiceDate, onAssign, onStatus, onChecklist, onToggleDaily, onOpenReturn, onEditTask, onDeleteTask, onEditLinen, onDeleteLinen }) {
   const [search, setSearch] = useState("");
   const [typeFilter, setTypeFilter] = useState("all");
   const [stateFilter, setStateFilter] = useState("all");
@@ -162,12 +162,17 @@ function WorkTab({ rows, employees, serviceDate, setServiceDate, onAssign, onSta
       </div>
 
       <div className="ui-card-body">
+        {unlinkedEmployee && (
+          <div className="error-box" style={{ margin: 12 }}>
+            Your login account is not linked to an employee profile yet. Ask an admin to link your account in Staff Management so your assigned work appears here.
+          </div>
+        )}
         {filtered.length === 0 ? (
           <EmptyState icon={ClipboardList} title="No housekeeping work" description="Queue cleaning tasks in Room Board or send linen to laundry." />
         ) : (
           <table className="ui-table">
             <thead>
-              <tr><th>Room</th><th>Task</th><th>Assigned To</th><th>Status</th><th className="actions">Actions</th></tr>
+              <tr><th>Date &amp; Time</th><th>Room</th><th>Task</th><th>Assigned To</th><th>Status</th><th className="actions">Actions</th></tr>
             </thead>
             <tbody>
               {filtered.map((r) => {
@@ -176,6 +181,12 @@ function WorkTab({ rows, employees, serviceDate, setServiceDate, onAssign, onSta
                 return (
                   <Fragment key={r.key}>
                     <tr>
+                      <td className="muted" style={{ fontSize: 12, whiteSpace: "nowrap" }}>
+                        {r.created_at ? new Date(r.created_at).toLocaleString("en-IN") : (r.date_label || "—")}
+                        {r.completed_at && (
+                          <div style={{ fontSize: 11, color: "var(--success-fg)" }}>Done: {new Date(r.completed_at).toLocaleString("en-IN")}</div>
+                        )}
+                      </td>
                       <td>
                         <strong>{r.room}</strong>
                         <div className="muted" style={{ fontSize: 12 }}>{r.house}</div>
@@ -190,13 +201,17 @@ function WorkTab({ rows, employees, serviceDate, setServiceDate, onAssign, onSta
                         <div className="muted" style={{ fontSize: 12 }}>{TYPE_LABEL[r.type]}{r.sub ? ` · ${r.sub}` : ""}{isTask && r.raw.notes ? ` · ${r.raw.notes}` : ""}</div>
                       </td>
                       <td style={{ width: 195 }}>
-                        <CustomDropdown
-                          allowCustom={false}
-                          placeholder="Unassigned"
-                          value={r.assigned_to ? String(r.assigned_to) : ""}
-                          options={employeeOptions}
-                          onChange={(v) => onAssign(r, v ? Number(v) : null)}
-                        />
+                        {isHousekeepingUser ? (
+                          <span style={{ fontWeight: 600 }}>{r.assigned_name || "Unassigned"}</span>
+                        ) : (
+                          <CustomDropdown
+                            allowCustom={false}
+                            placeholder="Unassigned"
+                            value={r.assigned_to ? String(r.assigned_to) : ""}
+                            options={employeeOptions}
+                            onChange={(v) => onAssign(r, v ? Number(v) : null)}
+                          />
+                        )}
                       </td>
                       <td><StatusBadge status={r.status} /></td>
                       <td className="actions">
@@ -219,12 +234,16 @@ function WorkTab({ rows, employees, serviceDate, setServiceDate, onAssign, onSta
                               <button type="button" className="ui-btn-sm ui-btn-ghost" onClick={() => setOpenTaskId(expanded ? null : r.id)}>
                                 {expanded ? "Hide" : "Checklist"}
                               </button>
-                              <button type="button" className="ui-btn-sm ui-btn-ghost" onClick={() => onEditTask(r.raw)} title="Edit task">
-                                <Pencil size={12} />
-                              </button>
-                              <button type="button" className="ui-btn-sm ui-btn-ghost" style={{ color: "var(--danger-solid)" }} onClick={() => onDeleteTask(r.raw)} title="Delete task">
-                                <Trash2 size={12} />
-                              </button>
+                              {!isHousekeepingUser && (
+                                <>
+                                  <button type="button" className="ui-btn-sm ui-btn-ghost" onClick={() => onEditTask(r.raw)} title="Edit task">
+                                    <Pencil size={12} />
+                                  </button>
+                                  <button type="button" className="ui-btn-sm ui-btn-ghost" style={{ color: "var(--danger-solid)" }} onClick={() => onDeleteTask(r.raw)} title="Delete task">
+                                    <Trash2 size={12} />
+                                  </button>
+                                </>
+                              )}
                             </>
                           )}
                           {r.type === "daily" && (
@@ -235,12 +254,16 @@ function WorkTab({ rows, employees, serviceDate, setServiceDate, onAssign, onSta
                           {r.type === "laundry" && (
                             <>
                               {r.open && <button type="button" className="ui-btn-sm" onClick={() => onOpenReturn(r.raw)}>Return</button>}
-                              <button type="button" className="ui-btn-sm ui-btn-ghost" onClick={() => onEditLinen(r.raw)} title="Edit linen log">
-                                <Pencil size={12} />
-                              </button>
-                              <button type="button" className="ui-btn-sm ui-btn-ghost" style={{ color: "var(--danger-solid)" }} onClick={() => onDeleteLinen(r.raw)} title="Delete linen log">
-                                <Trash2 size={12} />
-                              </button>
+                              {!isHousekeepingUser && (
+                                <>
+                                  <button type="button" className="ui-btn-sm ui-btn-ghost" onClick={() => onEditLinen(r.raw)} title="Edit linen log">
+                                    <Pencil size={12} />
+                                  </button>
+                                  <button type="button" className="ui-btn-sm ui-btn-ghost" style={{ color: "var(--danger-solid)" }} onClick={() => onDeleteLinen(r.raw)} title="Delete linen log">
+                                    <Trash2 size={12} />
+                                  </button>
+                                </>
+                              )}
                             </>
                           )}
                         </div>
@@ -248,7 +271,7 @@ function WorkTab({ rows, employees, serviceDate, setServiceDate, onAssign, onSta
                     </tr>
                     {expanded && (
                       <tr>
-                        <td colSpan={5} style={{ background: "var(--bg-subtle)", padding: "12px 16px" }}>
+                        <td colSpan={6} style={{ background: "var(--bg-subtle)", padding: "12px 16px" }}>
                           <div style={{ display: "flex", flexWrap: "wrap", gap: 16 }}>
                             {r.raw.checklist.map((c, i) => (
                               <label key={i} style={{ display: "inline-flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
@@ -353,9 +376,9 @@ function LinenTab({ houses, employees, linen, onSend, onAssignLinen, onOpenRetur
                     <td>{l.item}{(l.vendor_name || l.notes) && <div className="muted" style={{ fontSize: 11.5 }}>{[l.vendor_name, l.notes].filter(Boolean).join(" · ")}</div>}</td>
                     <td className="num">{l.qty_sent}</td>
                     <td className="num" style={{ fontWeight: 700, color: l.qty_returned < l.qty_sent ? "var(--warning-fg)" : "var(--success-fg)" }}>{l.qty_returned}</td>
-                    <td className="muted" style={{ fontSize: 12 }}>
-                      {new Date(l.sent_at).toLocaleDateString()}
-                      {l.returned_at && <div>Ret: {new Date(l.returned_at).toLocaleDateString()}</div>}
+                    <td className="muted" style={{ fontSize: 12, whiteSpace: "nowrap" }}>
+                      {new Date(l.sent_at).toLocaleString("en-IN")}
+                      {l.returned_at && <div>Ret: {new Date(l.returned_at).toLocaleString("en-IN")}</div>}
                     </td>
                     <td style={{ width: 170 }}>
                       <CustomDropdown
@@ -444,7 +467,9 @@ function StaffTab({ employees, canManageStaff, onAdd, onEdit }) {
 export default function Housekeeping() {
   const { user } = useAuth();
   const canManageStaff = ["admin", "manager"].includes(user?.role);
-  const [tab, setTab] = useState("rooms");
+  const isHousekeepingUser = user?.role === "housekeeping";
+  const [tab, setTab] = useState(() => (user?.role === "housekeeping" ? "work" : "rooms"));
+  const [autoAssignBusy, setAutoAssignBusy] = useState(false);
   const [houseId, setHouseId] = useState("all");
   const [serviceDate, setServiceDate] = useState(() => localDateISO());
   const [houses, setHouses] = useState([]);
@@ -470,6 +495,27 @@ export default function Housekeeping() {
 
   function refreshWork() { loadTasks(houseId); loadDaily(serviceDate); loadLinen(); }
 
+  async function runAutoAssignNow() {
+    setAutoAssignBusy(true);
+    setError("");
+    try {
+      const res = await client.post("/api/housekeeping/auto-assign", null, { params: { on_date: serviceDate } });
+      const d = res.data;
+      if (!d.ran) {
+        toastError(d.message || "Auto-assign did not run");
+      } else {
+        const total = (d.assigned_tasks || 0) + (d.assigned_services || 0);
+        const breakdown = (d.employee_counts || []).map((c) => `${c.name} (${c.count})`).join(", ");
+        toastSuccess(total > 0 ? `Assigned ${total} item(s): ${breakdown}` : "All open work is already assigned.");
+      }
+      refreshWork();
+    } catch (err) {
+      toastError(err, "Could not run auto-assign");
+    } finally {
+      setAutoAssignBusy(false);
+    }
+  }
+
   useEffect(() => { loadHouses(); loadEmployees(); loadLinen(); }, []);
   useEffect(() => { loadDaily(serviceDate); }, [serviceDate]);
   useEffect(() => { loadTasks(houseId); }, [houseId]);
@@ -492,20 +538,26 @@ export default function Housekeeping() {
   const visibleHouses = houseId === "all" ? houses : houses.filter((h) => h.id === Number(houseId));
   const inHouse = (hid) => houseId === "all" || hid === Number(houseId);
 
+  const unlinkedEmployee = isHousekeepingUser && employees.length > 0 && !employees.some((e) => e.user_id === user?.id);
+
   const rows = [
     ...tasks.map((t) => ({
       key: `task-${t.id}`, type: "task", id: t.id, house: t.house_name, room: t.space_name,
-      work: "Room cleaning", sub: `Checklist ${t.checklist.filter((c) => c.done).length}/${t.checklist.length}`,
+      work: (t.notes || "").includes("Daily common-area cleaning") ? "Common area cleaning" : "Room cleaning",
+      sub: `Checklist ${t.checklist.filter((c) => c.done).length}/${t.checklist.length}`,
+      created_at: t.created_at, completed_at: t.completed_at,
       assigned_to: t.assigned_to, assigned_name: t.assigned_name, status: t.status, open: t.status !== "done", raw: t,
     })),
     ...daily.items.filter((i) => inHouse(i.house_id)).map((i) => ({
       key: `daily-${i.id}`, type: "daily", id: i.id, house: i.house_name, room: i.space_name,
-      work: i.service_type, sub: i.guest_name, assigned_to: i.assigned_to, assigned_name: i.assigned_name,
+      work: i.service_type, sub: i.guest_name, date_label: i.service_date,
+      assigned_to: i.assigned_to, assigned_name: i.assigned_name,
       status: i.done ? "done" : "pending", open: !i.done, raw: i,
     })),
     ...linen.filter((l) => inHouse(l.house_id)).map((l) => ({
       key: `laundry-${l.id}`, type: "laundry", id: l.id, house: l.house_name, room: l.space_name,
       work: `${l.item} × ${l.qty_sent}`, sub: l.qty_returned ? `Returned ${l.qty_returned}` : "Sent to laundry",
+      created_at: l.sent_at, completed_at: l.returned_at,
       assigned_to: l.assigned_to, assigned_name: l.assigned_name,
       status: l.qty_returned >= l.qty_sent && l.qty_sent > 0 ? "done" : "pending",
       open: l.qty_returned < l.qty_sent, raw: l,
@@ -607,6 +659,11 @@ export default function Housekeeping() {
   return (
     <div>
       <PageTitle title="Housekeeping">
+        {canManageStaff && (
+          <button type="button" className="ui-btn-ghost" disabled={autoAssignBusy} onClick={runAutoAssignNow}>
+            <Users size={15} /> {autoAssignBusy ? "Assigning…" : "Auto-Assign Today"}
+          </button>
+        )}
         <div style={{ width: 200 }}>
           <CustomDropdown allowCustom={false} value={houseId} options={houseOptions} onChange={(v) => setHouseId(v || "all")} />
         </div>
@@ -629,6 +686,8 @@ export default function Housekeeping() {
         <WorkTab
           rows={rows}
           employees={employees}
+          isHousekeepingUser={isHousekeepingUser}
+          unlinkedEmployee={unlinkedEmployee}
           serviceDate={serviceDate}
           setServiceDate={setServiceDate}
           onAssign={(row, empId) => run(async () => {

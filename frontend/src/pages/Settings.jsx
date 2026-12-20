@@ -15,6 +15,8 @@ export default function Settings() {
     currency_symbol: "₹",
     timezone: "Asia/Kolkata",
     workday_hours: "8",
+    day_cutoff_time: "12:00",
+    auto_assign_time: "09:00",
     default_checklist_text: "",
     invoice_footer: "",
   });
@@ -36,6 +38,8 @@ export default function Settings() {
           currency_symbol: d.currency_symbol || "₹",
           timezone: d.timezone || "Asia/Kolkata",
           workday_hours: String(d.workday_hours ?? 8),
+          day_cutoff_time: d.day_cutoff_time || "12:00",
+          auto_assign_time: d.auto_assign_time || "09:00",
           default_checklist_text: (d.default_checklist || []).join("\n"),
           invoice_footer: d.invoice_footer || "",
         });
@@ -67,6 +71,8 @@ export default function Settings() {
         currency_symbol: form.currency_symbol.trim() || "₹",
         timezone: form.timezone.trim() || "Asia/Kolkata",
         workday_hours: hours,
+        day_cutoff_time: form.day_cutoff_time || "12:00",
+        auto_assign_time: form.auto_assign_time || "09:00",
         default_checklist: form.default_checklist_text
           .split("\n")
           .map((s) => s.trim())
@@ -126,6 +132,16 @@ export default function Settings() {
             <div className="ui-field">
               <label>Standard Workday Hours (for hourly payroll)</label>
               <input type="number" step="0.5" min="0.5" max="24" value={form.workday_hours} onChange={(e) => setForm((f) => ({ ...f, workday_hours: e.target.value }))} />
+            </div>
+            <div className="ui-field">
+              <label>Hotel Day Cutoff Time (system-wide)</label>
+              <input type="time" value={form.day_cutoff_time} onChange={(e) => setForm((f) => ({ ...f, day_cutoff_time: e.target.value }))} />
+              <span className="muted" style={{ fontSize: 11.5 }}>Defines when a new hotel business day begins across the app (default 12:00 noon).</span>
+            </div>
+            <div className="ui-field">
+              <label>Housekeeping Auto-Assign Time</label>
+              <input type="time" value={form.auto_assign_time} onChange={(e) => setForm((f) => ({ ...f, auto_assign_time: e.target.value }))} />
+              <span className="muted" style={{ fontSize: 11.5 }}>Daily time when open work orders split equally across Housekeeping Duty staff (default 09:00 AM).</span>
             </div>
             <div className="ui-field full">
               <label>Default Housekeeping Checklist (one item per line)</label>

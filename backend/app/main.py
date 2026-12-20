@@ -1,5 +1,7 @@
 import os
 import sys
+import threading
+import time as time_mod
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
@@ -25,6 +27,10 @@ _NEW_COLUMNS = [
     ("linen_logs", "cost", "FLOAT", "DOUBLE PRECISION"),
     ("linen_logs", "notes", "TEXT", "TEXT"),
     ("employees", "is_active", "BOOLEAN DEFAULT 1", "BOOLEAN DEFAULT TRUE"),
+    ("employees", "is_housekeeping_duty", "BOOLEAN DEFAULT 0", "BOOLEAN DEFAULT FALSE"),
+    ("app_settings", "day_cutoff_time", "VARCHAR DEFAULT '12:00'", "VARCHAR DEFAULT '12:00'"),
+    ("app_settings", "auto_assign_time", "VARCHAR DEFAULT '09:00'", "VARCHAR DEFAULT '09:00'"),
+    ("app_settings", "last_auto_assign_date", "DATE", "DATE"),
     ("salary_payments", "mode", "VARCHAR", "VARCHAR"),
     ("salary_payments", "reference", "VARCHAR", "VARCHAR"),
     ("salary_payments", "notes", "TEXT", "TEXT"),
@@ -32,6 +38,7 @@ _NEW_COLUMNS = [
     ("stock_transactions", "vendor_name", "VARCHAR", "VARCHAR"),
     ("stock_transactions", "reference", "VARCHAR", "VARCHAR"),
     ("maintenance_requests", "priority", "VARCHAR DEFAULT 'normal'", "VARCHAR DEFAULT 'normal'"),
+    ("maintenance_requests", "category", "VARCHAR DEFAULT 'General'", "VARCHAR DEFAULT 'General'"),
     ("maintenance_requests", "repair_cost", "FLOAT", "DOUBLE PRECISION"),
     ("maintenance_requests", "resolution_notes", "TEXT", "TEXT"),
     ("assets", "is_active", "BOOLEAN DEFAULT 1", "BOOLEAN DEFAULT TRUE"),
@@ -144,6 +151,36 @@ def _seed_admin_if_missing():
 
 
 _seed_admin_if_missing()
+
+
+def _init_clock_and_scheduler():
+    from .timeutil import hotel_now, set_day_cutoff
+    from .service_logic import run_auto_assign
+
+    def _tick():
+        db = SessionLocal()
+        try:
+            cfg = db.query(models.AppSetting).order_by(models.AppSetting.id.asc()).first()
+            if cfg:
+                set_day_cutoff(cfg.day_cutoff_time or "12:00")
+            run_auto_assign(db, hotel_now().date(), force=False)
+        except Exception:
+            db.rollback()
+        finally:
+            db.close()
+
+    _tick()
+
+    def _loop():
+        while True:
+            time_mod.sleep(60)
+            _tick()
+
+    t = threading.Thread(target=_loop, daemon=True, name="hk-auto-assign")
+    t.start()
+
+
+_init_clock_and_scheduler()
 
 _is_prod = os.environ.get("APP_ENV") == "production"
 app = FastAPI(

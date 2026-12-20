@@ -472,11 +472,26 @@ button:disabled {
 }
 
 .cdd-panel, .cal-panel {
-  z-index: var(--z-dropdown) !important;
+  z-index: var(--z-popover) !important;
   background: var(--bg-surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  box-shadow: var(--shadow-md);
+  box-shadow: var(--shadow-lg);
+}
+
+.cdd-panel.cdd-panel-portal,
+.cal-panel.cal-panel-portal,
+.typeahead-suggestions.typeahead-portal {
+  position: fixed !important;
+  margin: 0 !important;
+  right: auto !important;
+  overflow-y: auto;
+  z-index: var(--z-popover) !important;
+  box-shadow: var(--shadow-lg) !important;
+}
+
+.cal-panel.cal-panel-portal {
+  overflow-y: auto;
 }
 
 .notif-panel.notif-panel-fixed {

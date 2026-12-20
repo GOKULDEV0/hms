@@ -43,9 +43,15 @@ function emptyAssetForm() {
   };
 }
 
+const PRESET_ISSUE_CATEGORIES = [
+  "General", "Plumbing", "Electrical", "AC / Cooling",
+  "Carpentry / Furniture", "Painting / Civil", "Pest Control",
+  "Internet / TV", "Appliance",
+];
+
 function emptyRequestForm() {
   return {
-    space_id: "", asset_id: "", issue: "", assigned_to: "", vendor_name: "",
+    space_id: "", asset_id: "", category: "General", issue: "", assigned_to: "", vendor_name: "",
     priority: "normal", status: "reported", repair_cost: "", resolution_notes: "",
   };
 }
@@ -305,9 +311,12 @@ function ReportIssuesTab({ areaOptions, assets, employeeOptions, requests, reloa
   const [saving, setSaving] = useState(false);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
+  const [categoryFilter, setCategoryFilter] = useState("all");
+
+  const categoryOptions = [...new Set([...PRESET_ISSUE_CATEGORIES, ...requests.map((r) => r.category).filter(Boolean)])];
 
   const assetOptions = [
-    { value: "", label: "No specific asset (general room issue)" },
+    { value: "", label: "None — non-asset issue (Plumbing, Electrical, etc.)" },
     ...assets
       .filter((a) => String(a.space_id) === String(form.space_id))
       .map((a) => ({ value: String(a.id), label: a.name })),
@@ -326,6 +335,7 @@ function ReportIssuesTab({ areaOptions, assets, employeeOptions, requests, reloa
     setForm({
       space_id: String(r.space_id),
       asset_id: r.asset_id ? String(r.asset_id) : "",
+      category: r.category || "General",
       issue: r.issue,
       assigned_to: r.assigned_to ? String(r.assigned_to) : "",
       vendor_name: r.vendor_name || "",
@@ -344,12 +354,17 @@ function ReportIssuesTab({ areaOptions, assets, employeeOptions, requests, reloa
       setError("Choose the area and describe the issue");
       return;
     }
+    if (form.repair_cost !== "" && Number(form.repair_cost) < 0) {
+      setError("Repair / issue cost cannot be negative");
+      return;
+    }
     setSaving(true);
     try {
       if (editingId) {
         await client.patch(`/api/maintenance/requests/${editingId}`, {
           space_id: Number(form.space_id),
           asset_id: form.asset_id ? Number(form.asset_id) : null,
+          category: (form.category || "General").trim() || "General",
           issue: form.issue.trim(),
           assigned_to: form.assigned_to ? Number(form.assigned_to) : null,
           vendor_name: form.vendor_name.trim() || null,
@@ -363,10 +378,12 @@ function ReportIssuesTab({ areaOptions, assets, employeeOptions, requests, reloa
         await client.post("/api/maintenance/requests", {
           space_id: Number(form.space_id),
           asset_id: form.asset_id ? Number(form.asset_id) : null,
+          category: (form.category || "General").trim() || "General",
           issue: form.issue.trim(),
           assigned_to: form.assigned_to ? Number(form.assigned_to) : null,
           vendor_name: form.vendor_name.trim() || null,
           priority: form.priority || "normal",
+          repair_cost: form.repair_cost !== "" ? Number(form.repair_cost) : null,
         });
         toastSuccess("Issue reported");
       }
@@ -413,8 +430,9 @@ function ReportIssuesTab({ areaOptions, assets, employeeOptions, requests, reloa
   const query = search.trim().toLowerCase();
   const filtered = requests.filter((r) => {
     if (statusFilter !== "all" && r.status !== statusFilter) return false;
+    if (categoryFilter !== "all" && (r.category || "General") !== categoryFilter) return false;
     if (!query) return true;
-    return [r.issue, r.space_name, r.asset_name, r.vendor_name, r.assigned_name, r.priority]
+    return [r.issue, r.category, r.space_name, r.asset_name, r.vendor_name, r.assigned_name, r.priority]
       .some((v) => (v || "").toLowerCase().includes(query));
   });
 
@@ -426,8 +444,11 @@ function ReportIssuesTab({ areaOptions, assets, employeeOptions, requests, reloa
       </div>
 
       <div className="staff-toolbar">
-        <input className="staff-search" placeholder="Search issue, area, asset, staff or vendor..."
+        <input className="staff-search" placeholder="Search issue, category, area, asset, staff or vendor..."
           value={search} onChange={(e) => setSearch(e.target.value)} />
+        <CustomDropdown allowCustom={false} value={categoryFilter}
+          options={[{ value: "all", label: "All categories" }, ...categoryOptions.map((c) => ({ value: c, label: c }))]}
+          onChange={(v) => setCategoryFilter(v || "all")} />
         <CustomDropdown allowCustom={false} value={statusFilter} options={REQUEST_STATUS_OPTIONS}
           onChange={(v) => setStatusFilter(v)} />
       </div>
@@ -436,24 +457,27 @@ function ReportIssuesTab({ areaOptions, assets, employeeOptions, requests, reloa
         <table className="staff-table">
           <thead>
             <tr>
-              <th>Reported</th><th>Area</th><th>Asset</th><th>Issue</th><th>Status</th><th>Assigned to</th><th></th>
+              <th>Date &amp; Time</th><th>Area</th><th>Category / Asset</th><th>Issue</th><th className="num">Cost</th><th>Status</th><th>Assigned to</th><th></th>
             </tr>
           </thead>
           <tbody>
             {filtered.map((r) => (
               <tr key={r.id}>
-                <td>{new Date(r.created_at).toLocaleString()}</td>
+                <td className="muted" style={{ fontSize: 12.5, whiteSpace: "nowrap" }}>
+                  {new Date(r.created_at).toLocaleString("en-IN")}
+                  {r.resolved_at && <div style={{ fontSize: 11, color: "var(--success-fg)" }}>Done: {new Date(r.resolved_at).toLocaleString("en-IN")}</div>}
+                </td>
                 <td>{showHouse ? `${r.house_name} · ${r.space_name}` : r.space_name}</td>
-                <td>{r.asset_name || "General"}</td>
+                <td>
+                  <span className="role-chip">{r.category || "General"}</span>
+                  <div className="maint-note">{r.asset_name || "Non-asset issue"}</div>
+                </td>
                 <td>
                   {r.issue}
                   {r.priority && r.priority !== "normal" && <span className="status-badge status-pending" style={{ marginLeft: 6, fontSize: 10 }}>{r.priority}</span>}
-                  {(r.repair_cost != null || r.resolution_notes) && (
-                    <div className="maint-note">
-                      {[r.repair_cost != null ? `Cost: ${money(r.repair_cost)}` : "", r.resolution_notes].filter(Boolean).join(" · ")}
-                    </div>
-                  )}
+                  {r.resolution_notes && <div className="maint-note">{r.resolution_notes}</div>}
                 </td>
+                <td className="num" style={{ fontWeight: 600 }}>{r.repair_cost != null ? money(r.repair_cost) : "—"}</td>
                 <td><StatusBadge status={r.status} /></td>
                 <td>
                   <CustomDropdown allowCustom={false} placeholder="Unassigned"
@@ -483,7 +507,7 @@ function ReportIssuesTab({ areaOptions, assets, employeeOptions, requests, reloa
               </tr>
             ))}
             {filtered.length === 0 && (
-              <tr><td colSpan={7} className="muted">
+              <tr><td colSpan={8} className="muted">
                 {requests.length === 0 ? "No maintenance requests yet for this house." : "No requests match your search or filter."}
               </td></tr>
             )}
@@ -510,36 +534,38 @@ function ReportIssuesTab({ areaOptions, assets, employeeOptions, requests, reloa
             <CustomDropdown allowCustom={false} placeholder="Select area" value={form.space_id || null} options={areaOptions} onChange={(v) => setForm({ ...form, space_id: v, asset_id: "" })} />
           </div>
           <div className="ui-field">
-            <label>Asset (Optional)</label>
-            <CustomDropdown allowCustom={false} placeholder={form.space_id ? "General room issue" : "Select an area first"} value={form.asset_id} options={assetOptions} onChange={(v) => setForm({ ...form, asset_id: v || "" })} />
+            <label>Issue Category</label>
+            <CustomDropdown allowCustom placeholder="Select or type category (e.g. Plumbing)" value={form.category || "General"} options={categoryOptions} onChange={(v) => setForm({ ...form, category: v || "General" })} />
           </div>
           <div className="ui-field span-2">
-            <label>Issue *</label>
-            <input placeholder="e.g. AC not cooling, bathroom tap leaking" value={form.issue} onChange={(e) => setForm({ ...form, issue: e.target.value })} />
+            <label>Linked Asset (Optional — leave blank for Plumbing, Electrical, Painting, etc.)</label>
+            <CustomDropdown allowCustom={false} placeholder={form.space_id ? "None — non-asset issue" : "Select an area first (optional)"} value={form.asset_id} options={assetOptions} onChange={(v) => setForm({ ...form, asset_id: v || "" })} />
+          </div>
+          <div className="ui-field span-2">
+            <label>Issue Description *</label>
+            <input placeholder="e.g. Bathroom pipe leaking, switchboard sparked, AC not cooling" value={form.issue} onChange={(e) => setForm({ ...form, issue: e.target.value })} />
           </div>
           <div className="ui-field">
             <label>Priority</label>
             <CustomDropdown allowCustom={false} value={form.priority} options={PRIORITY_OPTIONS} onChange={(v) => setForm({ ...form, priority: v })} />
           </div>
-          {modal === "edit" && (
-            <div className="ui-field">
-              <label>Status</label>
-              <CustomDropdown allowCustom={false} value={form.status} options={REQUEST_STATUS_OPTIONS.filter((o) => o.value !== "all")} onChange={(v) => setForm({ ...form, status: v })} />
-            </div>
-          )}
+          <div className="ui-field">
+            <label>Repair / Issue Cost (₹)</label>
+            <input type="number" min="0" step="0.01" placeholder="Optional amount" value={form.repair_cost} onChange={(e) => setForm({ ...form, repair_cost: e.target.value })} />
+          </div>
           <div className="ui-field">
             <label>Assign to Staff</label>
             <CustomDropdown allowCustom={false} placeholder="Unassigned" value={form.assigned_to} options={employeeOptions} onChange={(v) => setForm({ ...form, assigned_to: v || "" })} />
           </div>
           <div className="ui-field">
             <label>Vendor Name (optional)</label>
-            <input placeholder="Outside vendor, if any" value={form.vendor_name} onChange={(e) => setForm({ ...form, vendor_name: e.target.value })} />
+            <input placeholder="Plumber / Electrician / Vendor" value={form.vendor_name} onChange={(e) => setForm({ ...form, vendor_name: e.target.value })} />
           </div>
           {modal === "edit" && (
             <>
               <div className="ui-field">
-                <label>Repair Cost (₹)</label>
-                <input type="number" min="0" step="0.01" placeholder="0" value={form.repair_cost} onChange={(e) => setForm({ ...form, repair_cost: e.target.value })} />
+                <label>Status</label>
+                <CustomDropdown allowCustom={false} value={form.status} options={REQUEST_STATUS_OPTIONS.filter((o) => o.value !== "all")} onChange={(v) => setForm({ ...form, status: v })} />
               </div>
               <div className="ui-field span-2">
                 <label>Resolution Notes</label>
