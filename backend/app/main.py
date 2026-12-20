@@ -54,6 +54,8 @@ def _migrate_schema():
             for table, col, _sq_type, pg_type in _NEW_COLUMNS:
                 conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {col} {pg_type}")
             conn.commit()
+        with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+            conn.exec_driver_sql("ALTER TYPE attendancestatus ADD VALUE IF NOT EXISTS 'off'")
         return
     with engine.connect() as conn:
         guest_cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(guests)")}

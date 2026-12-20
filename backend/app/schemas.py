@@ -823,7 +823,8 @@ class AttendanceBreakdown(BaseModel):
     present: int
     absent: int
     half_day: int
-    hourly: int
+    off: int = 0
+    hourly: int = 0
     not_marked: int
 
 
@@ -898,6 +899,7 @@ class EmployeePayroll(BaseModel):
     days_present: int
     days_absent: int
     days_half_day: int
+    days_off: int = 0
     days_hourly: int = 0
     hours_worked_total: float = 0
     calculated_amount: float = 0

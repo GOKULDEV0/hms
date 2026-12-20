@@ -29,10 +29,21 @@ def _validate_month(month: str) -> None:
 
 
 @router.get("/attendance", response_model=list[schemas.AttendanceOut])
-def list_attendance(on_date: date_type | None = None, db: Session = Depends(get_db), _=Depends(_STAFF_ADMIN_ROLES)):
+def list_attendance(
+    on_date: date_type | None = None,
+    month: str | None = None,
+    db: Session = Depends(get_db),
+    _=Depends(_STAFF_ADMIN_ROLES),
+):
     query = db.query(models.Attendance)
     if on_date:
         query = query.filter(models.Attendance.date == on_date)
+    elif month:
+        _validate_month(month)
+        year, mon = map(int, month.split("-"))
+        start = date_type(year, mon, 1)
+        end = date_type(year + 1, 1, 1) if mon == 12 else date_type(year, mon + 1, 1)
+        query = query.filter(models.Attendance.date >= start, models.Attendance.date < end)
     return query.all()
 
 
@@ -91,8 +102,8 @@ def attendance_summary(month: str, db: Session = Depends(get_db), _=Depends(_STA
 
     summary: dict[int, dict[str, float]] = {}
     for r in records:
-        bucket = summary.setdefault(r.employee_id, {"present": 0, "absent": 0, "half_day": 0, "hourly": 0, "hours_worked_total": 0.0})
-        bucket[r.status.value] += 1
+        bucket = summary.setdefault(r.employee_id, {"present": 0, "absent": 0, "half_day": 0, "off": 0, "hourly": 0, "hours_worked_total": 0.0})
+        bucket[r.status.value] = bucket.get(r.status.value, 0) + 1
         if r.status == models.AttendanceStatus.hourly and r.hours_worked:
             bucket["hours_worked_total"] = round(bucket["hours_worked_total"] + r.hours_worked, 2)
     return summary

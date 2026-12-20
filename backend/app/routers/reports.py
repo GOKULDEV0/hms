@@ -97,6 +97,7 @@ def dashboard_summary(db: Session = Depends(get_db), current_user: models.User =
         present=sum(1 for a in today_attendance if a.status == models.AttendanceStatus.present),
         absent=sum(1 for a in today_attendance if a.status == models.AttendanceStatus.absent),
         half_day=sum(1 for a in today_attendance if a.status == models.AttendanceStatus.half_day),
+        off=sum(1 for a in today_attendance if a.status == models.AttendanceStatus.off),
         hourly=sum(1 for a in today_attendance if a.status == models.AttendanceStatus.hourly),
         not_marked=max(total_employees - len(today_attendance), 0),
     )
@@ -114,11 +115,12 @@ def dashboard_summary(db: Session = Depends(get_db), current_user: models.User =
             models.Attendance.date < month_end_exclusive,
         ).all()
         present = sum(1 for a in attendance if a.status == models.AttendanceStatus.present)
+        off_days = sum(1 for a in attendance if a.status == models.AttendanceStatus.off)
         half_day = sum(1 for a in attendance if a.status == models.AttendanceStatus.half_day)
         hours_total = sum((a.hours_worked or 0) for a in attendance if a.status == models.AttendanceStatus.hourly)
         days_in_month = (month_end_exclusive - month_start).days
         per_day = (emp.salary or 0) / days_in_month if days_in_month else 0
-        calculated_amount = per_day * (present + half_day * 0.5 + (hours_total / 8.0))
+        calculated_amount = per_day * (present + off_days + half_day * 0.5 + (hours_total / 8.0))
         payroll_pending_month += max(round(calculated_amount - paid, 2), 0)
 
     total_guests = db.query(models.Guest).count()
@@ -404,12 +406,13 @@ def payroll_report(month: str, db: Session = Depends(get_db), _=Depends(_FINANCE
         present = sum(1 for a in attendance if a.status == models.AttendanceStatus.present)
         absent = sum(1 for a in attendance if a.status == models.AttendanceStatus.absent)
         half_day = sum(1 for a in attendance if a.status == models.AttendanceStatus.half_day)
+        off_days = sum(1 for a in attendance if a.status == models.AttendanceStatus.off)
         hourly = sum(1 for a in attendance if a.status == models.AttendanceStatus.hourly)
         hours_total = sum((a.hours_worked or 0) for a in attendance if a.status == models.AttendanceStatus.hourly)
 
         days_in_month = (end - start).days
         per_day = (emp.salary or 0) / days_in_month if days_in_month else 0
-        worked_units = present + half_day * 0.5 + (hours_total / workday_hours)
+        worked_units = present + off_days + half_day * 0.5 + (hours_total / workday_hours)
         calculated_amount = round(per_day * worked_units, 2)
 
         result.append(schemas.EmployeePayroll(
@@ -421,6 +424,7 @@ def payroll_report(month: str, db: Session = Depends(get_db), _=Depends(_FINANCE
             days_present=present,
             days_absent=absent,
             days_half_day=half_day,
+            days_off=off_days,
             days_hourly=hourly,
             hours_worked_total=round(hours_total, 2),
             calculated_amount=calculated_amount,

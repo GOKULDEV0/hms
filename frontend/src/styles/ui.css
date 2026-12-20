@@ -1222,11 +1222,264 @@
   border-color: var(--border) !important;
 }
 
-.att-pill.active,
-.att-pill.selected {
-  background: var(--brand) !important;
-  color: #fff !important;
-  border-color: var(--brand) !important;
+.att-pill.active.att-present {
+  background: var(--success-bg) !important;
+  border-color: var(--success-dot) !important;
+  color: var(--success-fg) !important;
+}
+.att-pill.active.att-absent {
+  background: var(--danger-bg) !important;
+  border-color: var(--danger-dot) !important;
+  color: var(--danger-fg) !important;
+}
+.att-pill.active.att-half_day {
+  background: var(--warning-bg) !important;
+  border-color: var(--warning-dot) !important;
+  color: var(--warning-fg) !important;
+}
+.att-pill.active.att-off {
+  background: var(--occupied-bg) !important;
+  border-color: var(--occupied-dot) !important;
+  color: var(--occupied-fg) !important;
+}
+
+.att-chip.att-present { background: var(--success-bg); color: var(--success-fg); }
+.att-chip.att-absent { background: var(--danger-bg); color: var(--danger-fg); }
+.att-chip.att-half_day { background: var(--warning-bg); color: var(--warning-fg); }
+.att-chip.att-off { background: var(--occupied-bg); color: var(--occupied-fg); }
+
+/* ---------- Staff Attendance Monthly Calendar + Day Panel ---------- */
+.att-cal-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(340px, 0.95fr);
+  gap: 16px;
+  align-items: stretch;
+}
+
+.att-cal-card,
+.att-day-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-xs);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.att-cal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+  flex-wrap: wrap;
+}
+
+.att-cal-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.att-cal-month {
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 800;
+  min-width: 150px;
+  text-align: center;
+}
+
+.att-cal-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.att-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 99px;
+  margin-right: 4px;
+}
+.att-dot.present { background: var(--success-dot); }
+.att-dot.absent { background: var(--danger-dot); }
+.att-dot.half_day { background: var(--warning-dot); }
+.att-dot.off { background: var(--occupied-dot); }
+
+.att-cal-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+  padding: 12px 14px 6px;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.att-cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+  padding: 0 14px 14px;
+}
+
+.att-cal-blank {
+  min-height: 70px;
+}
+
+.att-cal-cell {
+  min-height: 70px;
+  padding: 7px 8px;
+  margin: 0;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 4px;
+  text-align: left;
+  cursor: pointer;
+  box-shadow: none;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.att-cal-cell:hover:where(:not(:disabled)) {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+  color: var(--text-primary);
+  box-shadow: none;
+}
+
+.att-cal-cell.is-today {
+  border-color: var(--brand);
+}
+
+.att-cal-cell.is-selected,
+.att-cal-cell.is-selected:hover:where(:not(:disabled)) {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+  box-shadow: 0 0 0 2px var(--brand-ring);
+}
+
+.att-cal-daynum {
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.att-cal-cell.is-today .att-cal-daynum {
+  color: var(--brand);
+}
+
+.att-cal-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  width: 100%;
+}
+
+.att-mini-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: 5px;
+}
+.att-mini-badge.present { background: var(--success-bg); color: var(--success-fg); }
+.att-mini-badge.absent { background: var(--danger-bg); color: var(--danger-fg); }
+.att-mini-badge.half_day { background: var(--warning-bg); color: var(--warning-fg); }
+.att-mini-badge.off { background: var(--occupied-bg); color: var(--occupied-fg); }
+
+.att-day-head {
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.att-day-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.att-day-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 15.5px;
+  font-weight: 800;
+}
+
+.att-day-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.att-emp-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  flex-wrap: wrap;
+}
+
+.att-emp-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.att-clear-btn {
+  padding: 4px 6px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-muted);
+  box-shadow: none;
+  cursor: pointer;
+}
+
+.att-clear-btn:hover:where(:not(:disabled)) {
+  color: var(--danger-solid);
+  border-color: var(--danger-dot);
+  background: var(--danger-bg);
+  box-shadow: none;
+}
+
+@media (max-width: 1060px) {
+  .att-cal-layout {
+    grid-template-columns: 1fr;
+  }
+  .att-cal-cell,
+  .att-cal-blank {
+    min-height: 58px;
+  }
 }
 
 .staff-actions .row-btn {

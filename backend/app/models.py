@@ -370,6 +370,7 @@ class AttendanceStatus(str, enum.Enum):
     present = "present"
     absent = "absent"
     half_day = "half_day"
+    off = "off"
     hourly = "hourly"
 
 

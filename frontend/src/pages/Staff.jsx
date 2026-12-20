@@ -1,5 +1,5 @@
-import { Fragment, useEffect, useState } from "react";
-import { Pencil, Trash2, X } from "lucide-react";
+import { Fragment, useEffect, useMemo, useState } from "react";
+import { ChevronLeft, ChevronRight, Pencil, Trash2, X } from "lucide-react";
 import client from "../api/client";
 import StatusBadge from "../components/StatusBadge";
 import CustomDropdown from "../components/CustomDropdown";
@@ -12,10 +12,10 @@ import { money, escapeHtml } from "../utils/format";
 import { errorMessage } from "../utils/errors";
 
 const ATT_OPTIONS = [
-  { value: "present", label: "Present" },
-  { value: "absent", label: "Absent" },
-  { value: "half_day", label: "Half day" },
-  { value: "hourly", label: "Hourly" },
+  { value: "present", label: "Present", short: "P" },
+  { value: "absent", label: "Absent", short: "A" },
+  { value: "half_day", label: "Half", short: "H" },
+  { value: "off", label: "Off", short: "O" },
 ];
 
 const WORK_TYPE_OPTIONS = [
@@ -55,7 +55,7 @@ function initials(name) {
 
 const TABS = [
   { key: "employees", label: "Employees" },
-  { key: "attendance", label: "Daily Attendance" },
+  { key: "attendance", label: "Attendance" },
   { key: "payroll", label: "Payroll" },
   { key: "worklog", label: "Work Log" },
 ];
@@ -340,162 +340,320 @@ function EmployeesTab({ employees, users, reload }) {
 // ---------- Attendance ----------
 
 function AttendanceTab({ employees }) {
-  const [attDate, setAttDate] = useState(todayStr());
-  const [attendance, setAttendance] = useState({});
-  const [attIds, setAttIds] = useState({}); // employee_id -> saved attendance record id
-  const [hours, setHours] = useState({});
-  const [savedCount, setSavedCount] = useState(0);
+  const today = todayStr();
+  const [viewMonth, setViewMonth] = useState(() => currentMonthStr()); // "YYYY-MM"
+  const [selectedDate, setSelectedDate] = useState(today);
+  // monthData: { "YYYY-MM-DD": { [employee_id]: { id, status } } }
+  const [monthData, setMonthData] = useState({});
+  // draft: { [employee_id]: status } for the currently selectedDate
+  const [draft, setDraft] = useState({});
+  const [dirty, setDirty] = useState(false);
   const [search, setSearch] = useState("");
-  const [message, setMessage] = useState("");
+  const [loadingMonth, setLoadingMonth] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
-  async function loadAttendance(d) {
+  async function loadMonth(m) {
     setError("");
-    setMessage("");
+    setLoadingMonth(true);
     try {
-      const res = await client.get("/api/staff/attendance", { params: { on_date: d } });
-      const byEmployee = {};
-      const idsByEmployee = {};
-      const hoursByEmployee = {};
+      const res = await client.get("/api/staff/attendance", { params: { month: m } });
+      const grouped = {};
       res.data.forEach((a) => {
-        byEmployee[a.employee_id] = a.status;
-        idsByEmployee[a.employee_id] = a.id;
-        if (a.hours_worked != null) hoursByEmployee[a.employee_id] = a.hours_worked;
+        if (!grouped[a.date]) grouped[a.date] = {};
+        grouped[a.date][a.employee_id] = { id: a.id, status: a.status };
       });
-      setSavedCount(Object.keys(byEmployee).length);
-      setAttendance(byEmployee);
-      setAttIds(idsByEmployee);
-      setHours(hoursByEmployee);
+      setMonthData(grouped);
+      return grouped;
     } catch (err) {
       setError(errorMessage(err, "Could not load attendance"));
+      return null;
+    } finally {
+      setLoadingMonth(false);
     }
   }
 
-  useEffect(() => { loadAttendance(attDate); }, [attDate]);
+  useEffect(() => {
+    loadMonth(viewMonth).then((grouped) => {
+      if (!grouped) return;
+      if (selectedDate.startsWith(viewMonth)) {
+        const saved = grouped[selectedDate] || {};
+        setDraft(Object.fromEntries(Object.entries(saved).map(([eid, rec]) => [Number(eid), rec.status])));
+        setDirty(false);
+      }
+    });
+  }, [viewMonth]);
+
+  function selectDay(iso) {
+    setSelectedDate(iso);
+    setError("");
+    const saved = monthData[iso] || {};
+    setDraft(Object.fromEntries(Object.entries(saved).map(([eid, rec]) => [Number(eid), rec.status])));
+    setDirty(false);
+  }
+
+  function shiftMonth(delta) {
+    const [y, m] = viewMonth.split("-").map(Number);
+    const next = new Date(y, m - 1 + delta, 1);
+    const nextMonth = `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, "0")}`;
+    setViewMonth(nextMonth);
+    setSelectedDate(`${nextMonth}-01`);
+  }
+
+  function goToday() {
+    const curMonth = today.slice(0, 7);
+    if (viewMonth !== curMonth) {
+      setViewMonth(curMonth);
+      setSelectedDate(today);
+    } else {
+      selectDay(today);
+    }
+  }
 
   function setStatus(employeeId, status) {
-    setAttendance((prev) => ({ ...prev, [employeeId]: status }));
+    setDraft((prev) => ({ ...prev, [employeeId]: status }));
+    setDirty(true);
   }
 
   async function clearEmployeeAttendance(employeeId) {
-    const savedId = attIds[employeeId];
-    if (savedId) {
+    const savedRec = monthData[selectedDate]?.[employeeId];
+    if (savedRec?.id) {
       try {
-        await client.delete(`/api/staff/attendance/${savedId}`);
+        await client.delete(`/api/staff/attendance/${savedRec.id}`);
         toastSuccess("Attendance cleared");
+        setMonthData((prev) => {
+          const dayMap = { ...(prev[selectedDate] || {}) };
+          delete dayMap[employeeId];
+          return { ...prev, [selectedDate]: dayMap };
+        });
       } catch (err) {
         toastError(err, "Could not clear attendance");
         return;
       }
     }
-    setAttendance((prev) => { const n = { ...prev }; delete n[employeeId]; return n; });
-    setAttIds((prev) => { const n = { ...prev }; delete n[employeeId]; return n; });
-    setHours((prev) => { const n = { ...prev }; delete n[employeeId]; return n; });
+    setDraft((prev) => {
+      const next = { ...prev };
+      delete next[employeeId];
+      return next;
+    });
   }
 
   function markAll(status) {
-    setAttendance(Object.fromEntries(employees.map((e) => [e.id, status])));
+    setDraft(Object.fromEntries(employees.map((e) => [e.id, status])));
+    setDirty(true);
   }
 
   async function saveAttendance() {
     setError("");
-    setMessage("");
-    const entries = Object.entries(attendance).map(([employee_id, status]) => ({
+    const entries = Object.entries(draft).map(([employee_id, status]) => ({
       employee_id: Number(employee_id),
       status,
-      hours_worked: status === "hourly" ? Number(hours[employee_id]) || 0 : null,
+      hours_worked: null,
     }));
     if (!entries.length) {
       setError("Mark at least one employee before saving");
       return;
     }
+    setSaving(true);
     try {
-      await client.post("/api/staff/attendance", { date: attDate, entries });
-      setMessage("Attendance saved");
-      loadAttendance(attDate);
+      const res = await client.post("/api/staff/attendance", { date: selectedDate, entries });
+      setMonthData((prev) => {
+        const dayMap = { ...(prev[selectedDate] || {}) };
+        res.data.forEach((a) => { dayMap[a.employee_id] = { id: a.id, status: a.status }; });
+        return { ...prev, [selectedDate]: dayMap };
+      });
+      setDirty(false);
+      toastSuccess(`Attendance saved for ${selectedDate}`);
     } catch (err) {
       setError(errorMessage(err, "Could not save attendance"));
+    } finally {
+      setSaving(false);
     }
   }
+
+  const [calYear, calMon] = viewMonth.split("-").map(Number);
+  const monthLabel = useMemo(
+    () => new Date(calYear, calMon - 1, 1).toLocaleDateString("en-GB", { month: "long", year: "numeric" }),
+    [calYear, calMon]
+  );
+  const firstDayOffset = new Date(calYear, calMon - 1, 1).getDay();
+  const daysInMonth = new Date(calYear, calMon, 0).getDate();
+  const calendarCells = [
+    ...Array(firstDayOffset).fill(null),
+    ...Array.from({ length: daysInMonth }, (_, i) => i + 1),
+  ];
+
+  const selectedDateLabel = useMemo(() => {
+    const [y, m, d] = selectedDate.split("-").map(Number);
+    return new Date(y, m - 1, d).toLocaleDateString("en-GB", {
+      weekday: "short", day: "2-digit", month: "short", year: "numeric",
+    });
+  }, [selectedDate]);
 
   const query = search.trim().toLowerCase();
   const filtered = employees.filter((e) => !query || (e.full_name || "").toLowerCase().includes(query));
   const counts = ATT_OPTIONS.reduce((acc, o) => {
-    acc[o.value] = Object.values(attendance).filter((s) => s === o.value).length;
+    acc[o.value] = Object.values(draft).filter((s) => s === o.value).length;
     return acc;
   }, {});
+  const savedCount = Object.keys(monthData[selectedDate] || {}).length;
 
   return (
-    <div>
-      <div className="staff-toolbar">
-        <div className="staff-date">
-          <CalendarPicker placeholder="Pick a date" value={attDate} onChange={setAttDate} />
-        </div>
-        <input className="staff-search" placeholder="Search employee..." value={search} onChange={(e) => setSearch(e.target.value)} />
-        <button type="button" className="secondary-btn" onClick={() => markAll("present")} disabled={employees.length === 0}>Mark all present</button>
-        <button type="button" onClick={saveAttendance}>Save attendance</button>
-      </div>
-
+    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
       {error && <div className="error-box">{error}</div>}
-      {message && <div className="success-box">{message}</div>}
 
-      <div className="staff-summary">
-        {ATT_OPTIONS.map((o) => (
-          <span key={o.value} className={`att-chip att-${o.value}`}>{o.label}: <strong>{counts[o.value]}</strong></span>
-        ))}
-        <span className="muted">
-          {savedCount > 0 ? `${savedCount} saved for this date — change and save again as needed.` : "Nothing saved for this date yet."}
-        </span>
-      </div>
+      <div className="att-cal-layout">
+        {/* LEFT: Monthly Calendar */}
+        <section className="att-cal-card" aria-label="Monthly attendance calendar">
+          <div className="att-cal-head">
+            <div className="att-cal-nav">
+              <button type="button" className="icon-btn" aria-label="Previous month" onClick={() => shiftMonth(-1)}>
+                <ChevronLeft size={16} />
+              </button>
+              <span className="att-cal-month">{monthLabel}</span>
+              <button type="button" className="icon-btn" aria-label="Next month" onClick={() => shiftMonth(1)}>
+                <ChevronRight size={16} />
+              </button>
+              <button type="button" className="ui-btn-sm ui-btn-ghost" onClick={goToday}>Today</button>
+            </div>
+            <div className="att-cal-legend">
+              <span><span className="att-dot present" />P</span>
+              <span><span className="att-dot absent" />A</span>
+              <span><span className="att-dot half_day" />H</span>
+              <span><span className="att-dot off" />O (Paid)</span>
+            </div>
+          </div>
 
-      <section className="card">
-        <div className="scroll-card-body">
-          <table className="staff-table">
-            <thead>
-              <tr><th>Employee</th><th>Status</th><th>Hours (if hourly)</th><th></th></tr>
-            </thead>
-            <tbody>
-              {filtered.map((e) => (
-                <tr key={e.id}>
-                  <td>
-                    <div className="staff-name">
-                      <span className="staff-avatar">{initials(e.full_name)}</span>
-                      {e.full_name}
-                    </div>
-                  </td>
-                  <td>
-                    <div className="att-pills">
-                      {ATT_OPTIONS.map((o) => (
-                        <button key={o.value} type="button"
-                          className={`att-pill att-${o.value}${attendance[e.id] === o.value ? " active" : ""}`}
-                          onClick={() => setStatus(e.id, o.value)}>{o.label}</button>
-                      ))}
-                    </div>
-                  </td>
-                  <td>
-                    <input type="number" min="0" max="24" step="0.5" className="staff-hours"
-                      disabled={attendance[e.id] !== "hourly"}
-                      value={hours[e.id] ?? ""}
-                      onChange={(ev) => setHours((h) => ({ ...h, [e.id]: ev.target.value }))} />
-                  </td>
-                  <td className="staff-actions">
-                    {attendance[e.id] && (
-                      <button type="button" className="secondary-btn row-btn" onClick={() => clearEmployeeAttendance(e.id)} title="Clear">
-                        <X size={12} /> Clear
-                      </button>
-                    )}
-                  </td>
-                </tr>
+          <div className="att-cal-weekdays">
+            {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((w) => (
+              <span key={w}>{w}</span>
+            ))}
+          </div>
+
+          <div className="att-cal-grid">
+            {calendarCells.map((day, idx) => {
+              if (!day) return <div key={`blank-${idx}`} className="att-cal-blank" />;
+              const iso = `${viewMonth}-${String(day).padStart(2, "0")}`;
+              const dayRecords = Object.values(monthData[iso] || {});
+              const cP = dayRecords.filter((r) => r.status === "present").length;
+              const cA = dayRecords.filter((r) => r.status === "absent").length;
+              const cH = dayRecords.filter((r) => r.status === "half_day").length;
+              const cO = dayRecords.filter((r) => r.status === "off").length;
+              const isToday = iso === today;
+              const isSelected = iso === selectedDate;
+              return (
+                <button
+                  key={iso}
+                  type="button"
+                  className={`att-cal-cell${isToday ? " is-today" : ""}${isSelected ? " is-selected" : ""}`}
+                  onClick={() => selectDay(iso)}
+                >
+                  <span className="att-cal-daynum">{day}</span>
+                  <div className="att-cal-badges">
+                    {cP > 0 && <span className="att-mini-badge present">{cP}P</span>}
+                    {cA > 0 && <span className="att-mini-badge absent">{cA}A</span>}
+                    {cH > 0 && <span className="att-mini-badge half_day">{cH}H</span>}
+                    {cO > 0 && <span className="att-mini-badge off">{cO}O</span>}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+          {loadingMonth && (
+            <div className="muted" style={{ padding: "0 14px 12px", fontSize: 12 }}>Loading month…</div>
+          )}
+        </section>
+
+        {/* RIGHT: Selected Day Staff Panel */}
+        <section className="att-day-card" aria-label="Selected day attendance">
+          <div className="att-day-head">
+            <div className="att-day-title-row">
+              <div>
+                <h3 className="att-day-title">{selectedDateLabel}</h3>
+                <div className="muted" style={{ fontSize: 12 }}>
+                  {dirty
+                    ? "Unsaved changes — click Save to apply."
+                    : savedCount > 0
+                      ? `${savedCount} saved for this date`
+                      : "Nothing saved yet for this date."}
+                </div>
+              </div>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  className="ui-btn-sm ui-btn-ghost"
+                  disabled={employees.length === 0}
+                  onClick={() => markAll("present")}
+                >
+                  All Present
+                </button>
+                <button type="button" className="ui-btn-sm" disabled={saving} onClick={saveAttendance}>
+                  {saving ? "Saving…" : "Save"}
+                </button>
+              </div>
+            </div>
+
+            <div className="staff-summary" style={{ margin: 0 }}>
+              {ATT_OPTIONS.map((o) => (
+                <span key={o.value} className={`att-chip att-${o.value}`}>
+                  {o.label}: <strong>{counts[o.value]}</strong>
+                </span>
               ))}
-              {filtered.length === 0 && (
-                <tr><td colSpan={4} className="muted">
-                  {employees.length === 0 ? "No active employees." : "No employees match your search."}
-                </td></tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </section>
+            </div>
+
+            <input
+              placeholder="Search employee…"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </div>
+
+          <div className="att-day-list">
+            {filtered.map((e) => (
+              <div key={e.id} className="att-emp-row">
+                <div className="staff-name">
+                  <span className="staff-avatar">{initials(e.full_name)}</span>
+                  <div>
+                    <div style={{ fontWeight: 600, fontSize: 13.5 }}>{e.full_name}</div>
+                    <div className="muted" style={{ fontSize: 11.5 }}>{e.role}</div>
+                  </div>
+                </div>
+                <div className="att-emp-actions">
+                  <div className="att-pills">
+                    {ATT_OPTIONS.map((o) => (
+                      <button
+                        key={o.value}
+                        type="button"
+                        title={o.value === "off" ? "Off (Paid Leave)" : o.label}
+                        className={`att-pill att-${o.value}${draft[e.id] === o.value ? " active" : ""}`}
+                        onClick={() => setStatus(e.id, o.value)}
+                      >
+                        {o.label}
+                      </button>
+                    ))}
+                  </div>
+                  {draft[e.id] && (
+                    <button
+                      type="button"
+                      className="att-clear-btn"
+                      title="Clear"
+                      aria-label={`Clear attendance for ${e.full_name}`}
+                      onClick={() => clearEmployeeAttendance(e.id)}
+                    >
+                      <X size={13} />
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+            {filtered.length === 0 && (
+              <p className="muted" style={{ margin: 12 }}>
+                {employees.length === 0 ? "No active employees." : "No employees match your search."}
+              </p>
+            )}
+          </div>
+        </section>
+      </div>
     </div>
   );
 }
@@ -633,7 +791,7 @@ function PayrollTab({ employees, settings }) {
         <p><strong>${safeName}</strong> (${safeRole}) · Issued ${escapeHtml(new Date().toLocaleDateString("en-IN"))}</p>
         <hr/>
         <p>Monthly salary on file: ${safeSalary}</p>
-        <p>Present: ${Number(row.days_present || 0)} &nbsp; Half-day: ${Number(row.days_half_day || 0)} &nbsp; Hourly: ${Number(row.days_hourly || 0)} (${Number(row.hours_worked_total || 0)} hrs) &nbsp; Absent: ${Number(row.days_absent || 0)}</p>
+        <p>Present: ${Number(row.days_present || 0)} &nbsp; Off (Paid): ${Number(row.days_off || 0)} &nbsp; Half-day: ${Number(row.days_half_day || 0)} &nbsp; Absent: ${Number(row.days_absent || 0)}</p>
         <p>Calculated payable: <strong>${escapeHtml(money(row.calculated_amount))}</strong></p>
         <p>Paid / adjusted this month: ${escapeHtml(money(row.paid_this_month))}</p>
         <p>Balance: <strong>${escapeHtml(money(row.balance))}</strong></p>
@@ -664,8 +822,8 @@ function PayrollTab({ employees, settings }) {
           <table className="staff-table payroll-table">
             <thead>
               <tr>
-                <th>Employee</th><th className="num">Salary</th><th className="num">Present</th><th className="num">Half-day</th>
-                <th className="num">Hourly</th><th className="num">Absent</th><th className="num">Calculated</th>
+                <th>Employee</th><th className="num">Salary</th><th className="num">Present</th><th className="num">Half</th>
+                <th className="num">Off (Paid)</th><th className="num">Absent</th><th className="num">Calculated</th>
                 <th className="num">Paid</th><th className="num">Balance</th><th></th>
               </tr>
             </thead>
@@ -682,7 +840,7 @@ function PayrollTab({ employees, settings }) {
                     <td className="num">{r.salary != null ? money(r.salary) : "-"}</td>
                     <td className="num">{r.days_present}</td>
                     <td className="num">{r.days_half_day}</td>
-                    <td className="num">{r.days_hourly} ({r.hours_worked_total}h)</td>
+                    <td className="num">{r.days_off || 0}</td>
                     <td className="num">{r.days_absent}</td>
                     <td className="num">{money(r.calculated_amount)}</td>
                     <td className="num">{money(r.paid_this_month)}</td>
