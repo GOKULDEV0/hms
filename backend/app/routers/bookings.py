@@ -1,7 +1,7 @@
 import json
 import random
 import string
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import and_
@@ -491,8 +491,58 @@ def delete_booking(
     return {"ok": True}
 
 
+def _resolve_arrival(payload: schemas.CheckInIn | None) -> datetime:
+    at = payload.check_in_at if payload and payload.check_in_at else hotel_now()
+    if at.tzinfo is not None:
+        at = at.replace(tzinfo=None)
+    if at > hotel_now() + timedelta(minutes=5):
+        raise HTTPException(status_code=400, detail="Check-in time cannot be in the future")
+    return at
+
+
+def _apply_arrival(db: Session, booking: models.Booking, at: datetime) -> None:
+    """Record the real arrival time and re-base the stay on the arrival's business day.
+
+    If the guest arrives on a different (hotel-cutoff) day than planned, the check-in date moves
+    to that day, the nights are recounted and the stay amount follows the nightly rate."""
+    arrival_day = hotel_today(now=at)
+    old_in, out = booking.check_in_date, booking.check_out_date
+    if arrival_day != old_in:
+        if arrival_day >= out:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Arrival day {arrival_day.isoformat()} is on or after the planned check-out ({out.isoformat()}). Edit the booking dates first.",
+            )
+        if arrival_day < old_in:
+            for b in _active_bookings_overlapping(db, booking.house_id, arrival_day, old_in, exclude_booking_id=booking.id):
+                mine = {bs.space_id for bs in booking.spaces}
+                if (b.booking_type == models.BookingType.whole_house
+                        or booking.booking_type == models.BookingType.whole_house
+                        or mine & {bs.space_id for bs in b.spaces}):
+                    raise HTTPException(
+                        status_code=409,
+                        detail=f"Cannot check in early: the room is booked by {b.guest.full_name} ({b.booking_code}) before the planned date.",
+                    )
+        old_nights = max((out - old_in).days, 1)
+        new_nights = max((out - arrival_day).days, 1)
+        rate = booking.price_per_night
+        if rate is None and booking.stay_amount is not None:
+            rate = round(booking.stay_amount / old_nights, 2)
+        booking.check_in_date = arrival_day
+        if rate is not None:
+            booking.price_per_night = rate
+            booking.stay_amount = round(rate * new_nights, 2)
+    booking.status = models.BookingStatus.checked_in
+    booking.actual_check_in = at
+    db.flush()
+    db.refresh(booking)
+    bill = bill_for_booking(db, booking)
+    if bill:
+        recompute_bill(db, bill, bill.booking)
+
+
 @router.post("/{booking_id}/check-in", response_model=schemas.BookingOut)
-def check_in(booking_id: int, db: Session = Depends(get_db), _=Depends(_FRONT_DESK_ROLES)):
+def check_in(booking_id: int, payload: schemas.CheckInIn | None = None, db: Session = Depends(get_db), _=Depends(_FRONT_DESK_ROLES)):
     booking = db.query(models.Booking).filter(models.Booking.id == booking_id).first()
     if not booking:
         raise HTTPException(status_code=404, detail="Booking not found")
@@ -515,8 +565,7 @@ def check_in(booking_id: int, db: Session = Depends(get_db), _=Depends(_FRONT_DE
                 status_code=409,
                 detail=f"Room is still occupied by {occupied_elsewhere.guest.full_name} ({occupied_elsewhere.booking_code}). Check them out first.",
             )
-    booking.status = models.BookingStatus.checked_in
-    booking.actual_check_in = hotel_now()
+    _apply_arrival(db, booking, _resolve_arrival(payload))
     db.commit()
     db.refresh(booking)
     return _with_details(booking)
@@ -616,15 +665,14 @@ def cancel_booking(booking_id: int, db: Session = Depends(get_db), _=Depends(_FR
 
 
 @router.post("/group/{group_code}/check-in", response_model=list[schemas.BookingOut])
-def group_check_in(group_code: str, db: Session = Depends(get_db), _=Depends(_FRONT_DESK_ROLES)):
+def group_check_in(group_code: str, payload: schemas.CheckInIn | None = None, db: Session = Depends(get_db), _=Depends(_FRONT_DESK_ROLES)):
     members = db.query(models.Booking).filter(models.Booking.group_code == group_code).all()
     if not members:
         raise HTTPException(status_code=404, detail="Group booking not found")
-    now = hotel_now()
+    now = _resolve_arrival(payload)
     for b in members:
         if b.status == models.BookingStatus.booked:
-            b.status = models.BookingStatus.checked_in
-            b.actual_check_in = now
+            _apply_arrival(db, b, now)
     db.commit()
     return [_with_details(b) for b in members]
 

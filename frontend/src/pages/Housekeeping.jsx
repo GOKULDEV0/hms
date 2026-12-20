@@ -19,6 +19,7 @@ import PageTitle from "../components/PageTitle";
 import Modal from "../components/Modal";
 import ConfirmDialog from "../components/ConfirmDialog";
 import EmptyState from "../components/EmptyState";
+import OutsideCrewTab from "../components/OutsideCrewTab";
 import { toastError, toastSuccess } from "../components/ErrorToast";
 import { localDateISO, statusLabel } from "../utils/format";
 import { errorMessage } from "../utils/errors";
@@ -28,6 +29,7 @@ const TABS = [
   { key: "work", label: "Work List" },
   { key: "linen", label: "Linen & Laundry" },
   { key: "staff", label: "Staff" },
+  { key: "outside", label: "Outside Crew", adminOnly: true },
 ];
 
 const TYPE_OPTIONS = [
@@ -670,7 +672,7 @@ export default function Housekeeping() {
       </PageTitle>
 
       <div className="tabs" role="tablist">
-        {TABS.map((t) => (
+        {TABS.filter((t) => !t.adminOnly || canManageStaff).map((t) => (
           <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} className={`tab-btn${tab === t.key ? " active" : ""}`} onClick={() => setTab(t.key)}>
             {t.label}
           </button>
@@ -752,6 +754,8 @@ export default function Housekeeping() {
           }}
         />
       )}
+      {tab === "outside" && canManageStaff && <OutsideCrewTab houses={houses} />}
+
       {tab === "staff" && (
         <StaffTab
           employees={employees}

@@ -281,6 +281,7 @@ export default function FrontDesk({ embedded = false, prefill = null, onEmbedded
   const [drawerOrders, setDrawerOrders] = useState([]);
   const [drawerErr, setDrawerErr] = useState("");
   const [confirmAction, setConfirmAction] = useState(null);
+  const [arrivalAt, setArrivalAt] = useState(""); // datetime-local value for the check-in popup
   const [actionBusy, setActionBusy] = useState(false);
 
   // Edit Booking Modal
@@ -431,6 +432,10 @@ export default function FrontDesk({ embedded = false, prefill = null, onEmbedded
     } catch { /* non-fatal */ }
   }
 
+  function arrivalBody() {
+    return confirmAction?.action === "check-in" && arrivalAt ? { check_in_at: arrivalAt } : undefined;
+  }
+
   async function executeBookingAction() {
     if (!confirmAction) return;
     setActionBusy(true);
@@ -446,14 +451,14 @@ export default function FrontDesk({ embedded = false, prefill = null, onEmbedded
         return;
       }
       if (confirmAction.isGroup) {
-        await client.post(`/api/bookings/group/${confirmAction.booking.group_code}/${confirmAction.action}`);
+        await client.post(`/api/bookings/group/${confirmAction.booking.group_code}/${confirmAction.action}`, arrivalBody());
         await loadBookings();
         setActiveBooking(null);
         toastSuccess(`Group ${confirmAction.action.replace("-", " ")} completed`);
         setConfirmAction(null);
         return;
       }
-      const res = await client.post(`/api/bookings/${confirmAction.booking.id}/${confirmAction.action}`);
+      const res = await client.post(`/api/bookings/${confirmAction.booking.id}/${confirmAction.action}`, arrivalBody());
       await loadBookings();
       if (activeBooking && activeBooking.id === confirmAction.booking.id) {
         setActiveBooking(res.data);
@@ -466,7 +471,7 @@ export default function FrontDesk({ embedded = false, prefill = null, onEmbedded
       const msg = errorMessage(err, `Could not ${confirmAction.action} booking`);
       setDrawerErr(msg);
       setError(msg);
-      setConfirmAction(null);
+      if (!confirmAction.askTime) setConfirmAction(null); // keep the check-in popup open so the time can be fixed
     } finally {
       setActionBusy(false);
     }
@@ -482,7 +487,12 @@ export default function FrontDesk({ embedded = false, prefill = null, onEmbedded
       cancel: { label: isGroup ? "Cancel Entire Group" : "Cancel Booking", desc: isGroup ? `Cancel all booked rooms in group ${booking.group_code}?` : `Cancel booking ${booking.booking_code} for ${booking.guest_name || "guest"}? Unpaid room charges will be cleared.`, danger: true },
       delete: { label: "Delete Booking", desc: `Permanently delete booking ${booking.booking_code} and its linked records?`, danger: true },
     }[action];
-    setConfirmAction({ booking, action, isGroup, ...meta });
+    if (action === "check-in") {
+      const n = new Date();
+      const pad = (v) => String(v).padStart(2, "0");
+      setArrivalAt(`${localDateISO(n)}T${pad(n.getHours())}:${pad(n.getMinutes())}`);
+    }
+    setConfirmAction({ booking, action, isGroup, askTime: action === "check-in", ...meta });
   }
 
   async function openEditBooking(b) {
@@ -1116,8 +1126,39 @@ export default function FrontDesk({ embedded = false, prefill = null, onEmbedded
         )}
       </Drawer>
 
+      <Modal
+        open={Boolean(confirmAction?.askTime)}
+        onClose={() => setConfirmAction(null)}
+        title={confirmAction?.label || "Check In"}
+        size="narrow"
+        footer={
+          <>
+            <button type="button" className="ui-btn-ghost" onClick={() => setConfirmAction(null)} disabled={actionBusy}>Cancel</button>
+            <button type="button" onClick={executeBookingAction} disabled={actionBusy || !arrivalAt}>
+              {actionBusy ? "Checking in…" : "Confirm Check-in"}
+            </button>
+          </>
+        }
+      >
+        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          <p style={{ margin: 0 }}>{confirmAction?.desc}</p>
+          <div className="ui-field">
+            <label>Arrival date &amp; time *</label>
+            <input type="datetime-local" value={arrivalAt} max={`${localDateISO()}T23:59`} onChange={(e) => setArrivalAt(e.target.value)} />
+          </div>
+          {confirmAction?.booking && (
+            <p className="muted" style={{ margin: 0, fontSize: 12.5 }}>
+              Planned stay: {confirmAction.booking.check_in_date} → {confirmAction.booking.check_out_date}. If the guest
+              arrives on a different day, the stay dates, nights and room charge are recalculated from the arrival day
+              (using the day cut-off time set in Settings).
+            </p>
+          )}
+          {drawerErr && <div className="error-box">{drawerErr}</div>}
+        </div>
+      </Modal>
+
       <ConfirmDialog
-        open={Boolean(confirmAction)}
+        open={Boolean(confirmAction) && !confirmAction.askTime}
         title={confirmAction?.label}
         message={confirmAction?.desc}
         confirmLabel={confirmAction?.label}

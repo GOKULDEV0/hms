@@ -275,6 +275,11 @@ class BookingCreate(BaseModel):
     notes: Optional[str] = None
 
 
+class CheckInIn(BaseModel):
+    """Optional body for check-in: when the guest actually arrived (hotel local time)."""
+    check_in_at: Optional[datetime] = None
+
+
 class BookingUpdate(BaseModel):
     guest_id: Optional[int] = None
     additional_guest_ids: Optional[List[int]] = None

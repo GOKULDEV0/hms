@@ -11,7 +11,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from .database import Base, engine, SessionLocal
 from . import models
 from .security import hash_password
-from .routers import auth, houses, guests, bookings, billing, companies, employees, housekeeping, staff, inventory, maintenance, restaurant, reports, notifications, services, feedback, settings
+from .routers import auth, houses, guests, bookings, billing, companies, employees, housekeeping, staff, inventory, maintenance, restaurant, reports, notifications, services, feedback, settings, outside_housekeeping
 
 Base.metadata.create_all(bind=engine)
 
@@ -219,6 +219,7 @@ app.include_router(bookings.router)
 app.include_router(billing.router)
 app.include_router(employees.router)
 app.include_router(housekeeping.router)
+app.include_router(outside_housekeeping.router)
 app.include_router(staff.router)
 app.include_router(inventory.router)
 app.include_router(maintenance.router)

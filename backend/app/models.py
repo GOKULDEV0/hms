@@ -570,3 +570,31 @@ class AppSetting(Base):
     last_auto_assign_date = Column(Date, nullable=True)
     default_checklist_json = Column(Text, nullable=True)
     invoice_footer = Column(Text, nullable=True)
+
+
+class OutsideWorker(Base):
+    """A contract housekeeper who is not on the payroll; paid per house cleaned."""
+    __tablename__ = "outside_workers"
+
+    id = Column(Integer, primary_key=True)
+    full_name = Column(String, nullable=False)
+    phone = Column(String, nullable=True)
+    is_active = Column(Boolean, default=True)
+
+
+class OutsideCleaning(Base):
+    """One house cleaned by an outside worker on a date, with the amount agreed for it."""
+    __tablename__ = "outside_cleanings"
+
+    id = Column(Integer, primary_key=True)
+    work_date = Column(Date, nullable=False, index=True)
+    house_id = Column(Integer, ForeignKey("houses.id"), nullable=False)
+    worker_id = Column(Integer, ForeignKey("outside_workers.id"), nullable=False)
+    amount = Column(Float, nullable=False, default=0)
+    is_paid = Column(Boolean, default=False)
+    payment_mode = Column(String, nullable=True)   # cash / upi / bank
+    notes = Column(String, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow)
+
+    house = relationship("House")
+    worker = relationship("OutsideWorker")
