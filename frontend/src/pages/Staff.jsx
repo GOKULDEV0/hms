@@ -802,7 +802,7 @@ function PayrollTab({ employees, settings }) {
                     <td className="staff-actions">
                       <button type="button" className="secondary-btn row-btn" title="View payments and advances"
                         aria-label={`View payments and advances of ${r.full_name}`} onClick={() => setLedger({ id: r.employee_id, adding: false })}>
-                        <Eye size={14} /> View
+                        <Eye size={15} />
                       </button>
                       <button type="button" className="row-btn" title="Add a payment or advance"
                         aria-label={`Add payment or advance for ${r.full_name}`} onClick={() => setLedger({ id: r.employee_id, adding: true })}>

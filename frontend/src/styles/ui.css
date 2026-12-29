@@ -1955,6 +1955,11 @@
   right: 0;
   background: var(--bg-surface);
 }
+.payroll-table th,
+.payroll-table td {
+  padding-left: 8px;
+  padding-right: 8px;
+}
 .payroll-table .staff-name {
   white-space: nowrap;
 }
