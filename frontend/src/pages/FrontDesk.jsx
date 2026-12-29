@@ -1004,7 +1004,7 @@ export default function FrontDesk({ embedded = false, prefill = null, onEmbedded
               Folio
             </button>
             <button type="button" className={`drawer-tab${drawerTab === "orders" ? " active" : ""}`} onClick={() => setDrawerTab("orders")}>
-              Room Service ({drawerOrders.length})
+              Food ({drawerOrders.length})
             </button>
           </>
         )}
@@ -1091,7 +1091,7 @@ export default function FrontDesk({ embedded = false, prefill = null, onEmbedded
             <div className="folio-summary">
               <div className="folio-line"><span>Room charges</span><span>{money(drawerBill.room_charges)}</span></div>
               <div className="folio-line"><span>Extra charges</span><span>{money(drawerBill.extra_charges)}</span></div>
-              <div className="folio-line"><span>Room service</span><span>{money(drawerBill.restaurant_charges)}</span></div>
+              <div className="folio-line"><span>Food</span><span>{money(drawerBill.restaurant_charges)}</span></div>
               <div className="folio-line"><span>Discount</span><span>- {money(drawerBill.discount_amount)}</span></div>
               <div className="folio-line"><span>Tax ({drawerBill.tax_percent}%)</span><span>{money(drawerBill.tax_amount)}</span></div>
               <div className="folio-line total"><span>Grand Total</span><span>{money(drawerBill.total_amount)}</span></div>
@@ -1118,7 +1118,7 @@ export default function FrontDesk({ embedded = false, prefill = null, onEmbedded
                   </tr>
                 ))}
                 {drawerOrders.length === 0 && (
-                  <tr><td colSpan={4} className="muted" style={{ textAlign: "center", padding: 18 }}>No room-service orders yet.</td></tr>
+                  <tr><td colSpan={4} className="muted" style={{ textAlign: "center", padding: 18 }}>No food orders yet.</td></tr>
                 )}
               </tbody>
             </table>

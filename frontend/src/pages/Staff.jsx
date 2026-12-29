@@ -1,11 +1,11 @@
-import { Fragment, useEffect, useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight, Pencil, Trash2, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { ChevronLeft, ChevronRight, Eye, Pencil, Trash2, X } from "lucide-react";
 import client from "../api/client";
 import StatusBadge from "../components/StatusBadge";
 import CustomDropdown from "../components/CustomDropdown";
 import CalendarPicker from "../components/CalendarPicker";
 import PageTitle from "../components/PageTitle";
-import AdvancePanel from "../components/AdvancePanel";
+import PayrollLedger from "../components/PayrollLedger";
 import Modal from "../components/Modal";
 import ConfirmDialog from "../components/ConfirmDialog";
 import { toastError, toastSuccess } from "../components/ErrorToast";
@@ -41,12 +41,6 @@ const EMPTY_EMP_FORM = {
 
 function isoOf(d) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
-function localDateTimeVal(dt) {
-  const d = dt ? new Date(dt) : new Date();
-  if (Number.isNaN(d.getTime())) return "";
-  const pad = (n) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 function todayStr() { return isoOf(new Date()); }
 function currentMonthStr() { return todayStr().slice(0, 7); }
@@ -118,7 +112,6 @@ function EmployeesTab({ employees, users, reload }) {
 
   const roles = [...new Set(employees.map((e) => e.role).filter(Boolean))].sort();
   const roleOptions = [{ value: "all", label: "All roles" }, ...roles.map((r) => ({ value: r, label: r }))];
-  const monthlyTotal = employees.filter((e) => e.is_active !== false).reduce((sum, e) => sum + (e.salary || 0), 0);
 
   function openAdd() {
     setEditingId(null);
@@ -200,7 +193,6 @@ function EmployeesTab({ employees, users, reload }) {
       <div className="stat-grid staff-stats">
         <div className="stat-tile"><div className="stat-value">{employees.filter((e) => e.is_active !== false).length}</div><div className="stat-label">Active employees</div></div>
         <div className="stat-tile"><div className="stat-value">{roles.length}</div><div className="stat-label">Roles</div></div>
-        <div className="stat-tile"><div className="stat-value">{money(monthlyTotal)}</div><div className="stat-label">Monthly salary total</div></div>
       </div>
 
       <div className="staff-toolbar">
@@ -213,7 +205,7 @@ function EmployeesTab({ employees, users, reload }) {
         <div className="scroll-card-body">
           <table className="staff-table">
             <thead>
-              <tr><th>Name</th><th>Role</th><th>Phone</th><th className="num">Monthly salary</th><th>Joined</th><th>Status</th><th></th></tr>
+              <tr><th>Name</th><th>Role</th><th>Phone</th><th>Joined</th><th>Status</th><th></th></tr>
             </thead>
             <tbody>
               {filtered.map((e) => (
@@ -231,7 +223,6 @@ function EmployeesTab({ employees, users, reload }) {
                     )}
                   </td>
                   <td>{e.phone || "-"}</td>
-                  <td className="num">{e.salary != null ? money(e.salary) : "-"}</td>
                   <td>{e.joining_date || "-"}</td>
                   <td><StatusBadge status={e.is_active === false ? "inactive" : "active"} /></td>
                   <td className="staff-actions">
@@ -245,7 +236,7 @@ function EmployeesTab({ employees, users, reload }) {
                 </tr>
               ))}
               {filtered.length === 0 && (
-                <tr><td colSpan={7} className="muted">
+                <tr><td colSpan={6} className="muted">
                   {employees.length === 0 ? "No employees added yet." : "No employees match your search."}
                 </td></tr>
               )}
@@ -534,7 +525,7 @@ function AttendanceTab({ employees }) {
   const savedCount = Object.keys(monthData[selectedDate] || {}).length;
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+    <div className="att-page">
       {error && <div className="error-box">{error}</div>}
 
       <div className="att-cal-layout">
@@ -714,13 +705,8 @@ function PayrollTab({ employees, settings }) {
   const [month, setMonth] = useState(currentMonthStr());
   const [rows, setRows] = useState([]);
   const [search, setSearch] = useState("");
-  const [expandedId, setExpandedId] = useState(null);
-  const [payments, setPayments] = useState([]);
-  const [payForm, setPayForm] = useState({ amount: "", advance_deducted: "", mode: "", reference: "", notes: "", paid_at: "" });
-  const [editingPay, setEditingPay] = useState(null);
-  const [deletePayTarget, setDeletePayTarget] = useState(null);
+  const [viewId, setViewId] = useState(null);
   const [error, setError] = useState("");
-  const [payVersion, setPayVersion] = useState(0);
 
   async function loadPayroll(m) {
     setError("");
@@ -732,96 +718,9 @@ function PayrollTab({ employees, settings }) {
     }
   }
 
-  async function loadEmployeePayments(employeeId, m = month) {
-    try {
-      const res = await client.get("/api/staff/salary-payments", { params: { employee_id: employeeId, month: m } });
-      setPayments(res.data);
-    } catch (err) {
-      setError(errorMessage(err, "Could not load payment history"));
-    }
-  }
-
   useEffect(() => {
     loadPayroll(month);
-    if (expandedId) loadEmployeePayments(expandedId, month);
   }, [month]);
-
-  async function toggleExpand(employeeId) {
-    if (expandedId === employeeId) {
-      setExpandedId(null);
-      return;
-    }
-    setExpandedId(employeeId);
-    setPayments([]);
-    setPayForm({ amount: "", advance_deducted: "", mode: "", reference: "", notes: "", paid_at: "" });
-    setError("");
-    await loadEmployeePayments(employeeId, month);
-  }
-
-  async function recordPayment(employeeId) {
-    setError("");
-    const amt = Number(payForm.amount);
-    const adv = Number(payForm.advance_deducted) || 0;
-    if (adv < 0) return setError("Advance deducted cannot be negative");
-    if (amt < 0 || (!amt && !adv)) return setError("Enter a payment amount greater than zero");
-    try {
-      await client.post("/api/staff/salary-payments", {
-        employee_id: employeeId,
-        month,
-        amount: amt,
-        advance_deducted: adv,
-        mode: payForm.mode.trim() || null,
-        reference: payForm.reference.trim() || null,
-        notes: payForm.notes.trim() || null,
-        paid_at: payForm.paid_at ? payForm.paid_at : null,
-      });
-      setPayForm({ amount: "", advance_deducted: "", mode: "", reference: "", notes: "", paid_at: "" });
-      toastSuccess("Salary payment recorded");
-      setPayVersion((v) => v + 1);
-      await loadEmployeePayments(employeeId, month);
-      await loadPayroll(month);
-    } catch (err) {
-      setError(errorMessage(err, "Could not record payment"));
-    }
-  }
-
-  async function saveEditedPayment(e) {
-    e.preventDefault();
-    if (!editingPay) return;
-    try {
-      await client.put(`/api/staff/salary-payments/${editingPay.id}`, {
-        month: editingPay.month,
-        amount: Number(editingPay.amount),
-        advance_deducted: Number(editingPay.advance_deducted) || 0,
-        mode: editingPay.mode.trim() || null,
-        reference: editingPay.reference.trim() || null,
-        notes: editingPay.notes.trim() || null,
-        paid_at: editingPay.paid_at ? editingPay.paid_at : null,
-      });
-      setEditingPay(null);
-      toastSuccess("Payment updated");
-      setPayVersion((v) => v + 1);
-      await loadEmployeePayments(expandedId, month);
-      await loadPayroll(month);
-    } catch (err) {
-      toastError(err, "Could not update payment");
-    }
-  }
-
-  async function confirmDeletePay() {
-    if (!deletePayTarget) return;
-    try {
-      await client.delete(`/api/staff/salary-payments/${deletePayTarget.id}`);
-      setDeletePayTarget(null);
-      toastSuccess("Payment deleted");
-      setPayVersion((v) => v + 1);
-      await loadEmployeePayments(expandedId, month);
-      await loadPayroll(month);
-    } catch (err) {
-      setDeletePayTarget(null);
-      toastError(err, "Could not delete payment");
-    }
-  }
 
   function printPayslip(row) {
     const emp = employees.find((e) => e.id === row.employee_id);
@@ -859,6 +758,7 @@ function PayrollTab({ employees, settings }) {
     win.print();
   }
 
+  const viewRow = rows.find((r) => r.employee_id === viewId);
   const query = search.trim().toLowerCase();
   const filtered = rows.filter((r) => !query || (r.full_name || "").toLowerCase().includes(query));
 
@@ -883,8 +783,7 @@ function PayrollTab({ employees, settings }) {
             </thead>
             <tbody>
               {filtered.map((r) => (
-                <Fragment key={r.employee_id}>
-                  <tr>
+                <tr key={r.employee_id}>
                     <td>
                       <div className="staff-name">
                         <span className="staff-avatar">{initials(r.full_name)}</span>
@@ -901,74 +800,12 @@ function PayrollTab({ employees, settings }) {
                     <td className="num">{money(r.balance)}</td>
                     <td className="num">{money(r.advance_pending)}</td>
                     <td className="staff-actions">
-                      <button type="button"
-                        className={`secondary-btn row-btn${expandedId === r.employee_id ? " is-open" : ""}`}
-                        onClick={() => toggleExpand(r.employee_id)}>
-                        {expandedId === r.employee_id ? "Close" : "Pay / History"}
+                      <button type="button" className="secondary-btn row-btn" title="View payments and advances"
+                        aria-label={`View payments and advances of ${r.full_name}`} onClick={() => setViewId(r.employee_id)}>
+                        <Eye size={14} /> View
                       </button>
                     </td>
                   </tr>
-                  {expandedId === r.employee_id && (
-                    <tr className="staff-detail-row">
-                      <td colSpan={11}>
-                        <div className="bill-detail">
-                          <div className="staff-summary">
-                            <strong>{r.full_name}: {month}</strong>
-                            <button type="button" className="secondary-btn" onClick={() => printPayslip(r)}>Print payslip</button>
-                          </div>
-                          <AdvancePanel employeeId={r.employee_id} version={payVersion} onChange={() => loadPayroll(month)} />
-                          <div className="bill-pay-row">
-                            <input placeholder="Amount paid" type="number" min="0" step="0.01" value={payForm.amount}
-                              onChange={(e) => setPayForm({ ...payForm, amount: e.target.value })} />
-                            <input placeholder={`Advance deducted (max ${money(r.advance_pending)})`} type="number" min="0" max={r.advance_pending} step="0.01" value={payForm.advance_deducted}
-                              onChange={(e) => setPayForm({ ...payForm, advance_deducted: e.target.value })} />
-                            <input placeholder="Mode (Cash/UPI)" value={payForm.mode}
-                              onChange={(e) => setPayForm({ ...payForm, mode: e.target.value })} />
-                            <input placeholder="Ref / note" value={payForm.reference}
-                              onChange={(e) => setPayForm({ ...payForm, reference: e.target.value })} />
-                            <input type="datetime-local" title="Payment date & time (optional, defaults to now)" value={payForm.paid_at}
-                              onChange={(e) => setPayForm({ ...payForm, paid_at: e.target.value })} />
-                            <button type="button" onClick={() => recordPayment(r.employee_id)}>Record payment</button>
-                          </div>
-                          <table className="staff-table staff-history">
-                            <thead><tr><th>Date &amp; Time</th><th>Month</th><th className="num">Amount</th><th className="num">Advance deducted</th><th>Mode / Ref</th><th></th></tr></thead>
-                            <tbody>
-                              {payments.map((p) => (
-                                <tr key={p.id}>
-                                  <td className="muted" style={{ whiteSpace: "nowrap", fontSize: 12.5 }}>{p.paid_at ? new Date(p.paid_at).toLocaleString("en-IN") : "—"}</td>
-                                  <td>{p.month}</td>
-                                  <td className="num">{money(p.amount)}</td>
-                                  <td className="num">{money(p.advance_deducted)}</td>
-                                  <td>{[p.mode, p.reference, p.notes].filter(Boolean).join(" · ") || "—"}</td>
-                                  <td className="staff-actions">
-                                    <button
-                                      type="button"
-                                      className="secondary-btn row-btn"
-                                      onClick={() => setEditingPay({
-                                        id: p.id, month: p.month, amount: String(p.amount),
-                                        advance_deducted: String(p.advance_deducted || 0),
-                                        mode: p.mode || "", reference: p.reference || "", notes: p.notes || "",
-                                        paid_at: localDateTimeVal(p.paid_at),
-                                      })}
-                                    >
-                                      <Pencil size={12} />
-                                    </button>
-                                    <button type="button" className="secondary-btn row-btn" style={{ color: "var(--danger-solid)" }} onClick={() => setDeletePayTarget(p)}>
-                                      <Trash2 size={12} />
-                                    </button>
-                                  </td>
-                                </tr>
-                              ))}
-                              {payments.length === 0 && (
-                                <tr><td colSpan={6} className="muted">No payments recorded for {month}.</td></tr>
-                              )}
-                            </tbody>
-                          </table>
-                        </div>
-                      </td>
-                    </tr>
-                  )}
-                </Fragment>
               ))}
               {filtered.length === 0 && (
                 <tr><td colSpan={11} className="muted">
@@ -980,61 +817,10 @@ function PayrollTab({ employees, settings }) {
         </div>
       </section>
 
-      <Modal
-        open={Boolean(editingPay)}
-        onClose={() => setEditingPay(null)}
-        title="Edit Salary Payment"
-        size="sm"
-        footer={
-          <>
-            <button type="button" className="ui-btn-ghost" onClick={() => setEditingPay(null)}>Cancel</button>
-            <button type="submit" form="edit-sal-form">Save Changes</button>
-          </>
-        }
-      >
-        {editingPay && (
-          <form id="edit-sal-form" onSubmit={saveEditedPayment} className="ui-form-grid">
-            <div className="ui-field">
-              <label>Month</label>
-              <input type="month" value={editingPay.month} onChange={(e) => setEditingPay({ ...editingPay, month: e.target.value })} required />
-            </div>
-            <div className="ui-field">
-              <label>Amount Paid</label>
-              <input type="number" min="0" step="0.01" value={editingPay.amount} onChange={(e) => setEditingPay({ ...editingPay, amount: e.target.value })} required />
-            </div>
-            <div className="ui-field">
-              <label>Advance Deducted</label>
-              <input type="number" min="0" step="0.01" value={editingPay.advance_deducted} onChange={(e) => setEditingPay({ ...editingPay, advance_deducted: e.target.value })} />
-            </div>
-            <div className="ui-field">
-              <label>Mode</label>
-              <input value={editingPay.mode} onChange={(e) => setEditingPay({ ...editingPay, mode: e.target.value })} />
-            </div>
-            <div className="ui-field span-2">
-              <label>Paid Date &amp; Time</label>
-              <input type="datetime-local" value={editingPay.paid_at || ""} onChange={(e) => setEditingPay({ ...editingPay, paid_at: e.target.value })} />
-            </div>
-            <div className="ui-field span-2">
-              <label>Reference</label>
-              <input value={editingPay.reference} onChange={(e) => setEditingPay({ ...editingPay, reference: e.target.value })} />
-            </div>
-            <div className="ui-field span-2">
-              <label>Notes</label>
-              <input value={editingPay.notes} onChange={(e) => setEditingPay({ ...editingPay, notes: e.target.value })} />
-            </div>
-          </form>
-        )}
-      </Modal>
-
-      <ConfirmDialog
-        open={Boolean(deletePayTarget)}
-        title="Delete Salary Payment"
-        message={`Delete salary payment of ${money(deletePayTarget?.amount)} for ${deletePayTarget?.month}?`}
-        confirmLabel="Delete"
-        danger
-        onConfirm={confirmDeletePay}
-        onCancel={() => setDeletePayTarget(null)}
-      />
+      {viewRow && (
+        <PayrollLedger row={viewRow} month={month} onClose={() => setViewId(null)}
+          onChange={() => loadPayroll(month)} onPrint={() => printPayslip(viewRow)} />
+      )}
     </div>
   );
 }

@@ -1495,6 +1495,42 @@
   }
 }
 
+.att-page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* The app shell never scrolls the page on desktop, so each attendance panel scrolls by itself */
+@media (min-width: 901px) {
+  .page-viewport .att-page {
+    flex: 1;
+    min-height: 0;
+  }
+  .att-page > .att-cal-layout {
+    flex: 1;
+    min-height: 0;
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .att-page .att-cal-card,
+  .att-page .att-day-card {
+    min-height: 0;
+    overflow-y: auto;
+  }
+  .att-page .att-day-list {
+    min-height: 220px;
+  }
+}
+
+/* Narrow desktop windows stack the panels, so the pair scrolls together */
+@media (min-width: 901px) and (max-width: 1060px) {
+  .att-page > .att-cal-layout {
+    grid-template-rows: none;
+    grid-auto-rows: max-content;
+    overflow-y: auto;
+  }
+}
+
 .staff-actions .row-btn {
   margin-top: 0 !important;
   padding: 5px 10px !important;
@@ -1897,3 +1933,26 @@
 .rc-day.is-past { opacity: 0.35; }
 .rc-day.is-range { outline: 2px solid var(--brand-200); }
 .rc-day.is-edge { background: var(--brand-600); color: #fff; }
+
+/* ---------- Payroll popup: payments and advances ---------- */
+.ledger-toolbar {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+  gap: 10px;
+  align-items: end;
+  margin-bottom: 12px;
+}
+.ledger-toolbar input,
+.ledger-toolbar button {
+  margin: 0;
+}
+.ledger-list {
+  overflow: auto;
+  max-height: 46vh;
+  min-height: 200px;
+}
+@media (max-width: 600px) {
+  .ledger-toolbar {
+    grid-template-columns: 1fr 1fr;
+  }
+}

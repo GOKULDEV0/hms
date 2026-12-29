@@ -268,6 +268,22 @@ export default function Billing() {
     const roomLine = bill.is_group_bill
       ? `<tr><td>Group room charges (unified)</td><td class="num">—</td><td class="num">—</td><td class="num">${escapeHtml(money(bill.room_charges))}</td></tr>`
       : `<tr><td>Room charge</td><td class="num">${nights} night${nights > 1 ? "s" : ""}</td><td class="num">${escapeHtml(money(roomRate))}</td><td class="num">${escapeHtml(money(bill.room_charges))}</td></tr>`;
+    // One row per item ordered, oldest day first. A cancelled stay has its food charge zeroed.
+    const foodLines = bill.restaurant_charges > 0
+      ? roomService
+        .filter((o) => o.status !== "cancelled")
+        .sort((a, b) => new Date(a.created_at) - new Date(b.created_at))
+        .flatMap((o) => o.items.map((it) => ({ ...it, date: new Date(o.created_at).toLocaleDateString("en-IN") })))
+      : [];
+    const foodTable = foodLines.length ? `<h3>Food</h3>
+<table>
+  <thead><tr><th>Date</th><th>Item</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">Amount</th></tr></thead>
+  <tbody>
+    ${foodLines.map((it) => `<tr><td>${escapeHtml(it.date)}</td><td>${escapeHtml(it.menu_item_name)}</td><td class="num">${Number(it.qty)}</td><td class="num">${escapeHtml(money(it.price))}</td><td class="num">${escapeHtml(money(it.qty * it.price))}</td></tr>`).join("")}
+    <tr class="total"><td colspan="4">Food Total</td><td class="num">${escapeHtml(money(bill.restaurant_charges))}</td></tr>
+  </tbody>
+</table>
+<h3>Summary</h3>` : "";
     const html = `<!DOCTYPE html><html><head><title>Invoice ${escapeHtml(row.booking_code)}</title>
 <style>
 body{font-family:Inter,Arial,sans-serif;color:#0f2023;margin:36px;font-size:14px}
@@ -279,6 +295,7 @@ table{width:100%;border-collapse:collapse;margin-top:8px}
 th,td{padding:9px 4px;border-bottom:1px solid #e2e8e7;text-align:left}
 th{color:#667b7e;font-weight:700;font-size:11px;text-transform:uppercase}
 .num{text-align:right} .total td{font-weight:800;border-top:2px solid #0f2023;font-size:15px}
+h3{margin:22px 0 4px;font-size:13px;text-transform:uppercase;color:#415659}
 .foot{margin-top:28px;color:#667b7e;font-size:12px;text-align:center}
 </style></head><body>
 <div class="head">
@@ -295,18 +312,19 @@ th{color:#667b7e;font-weight:700;font-size:11px;text-transform:uppercase}
   <div><div class="muted">BILLED TO</div><div style="font-weight:600;margin-top:2px">${escapeHtml(billedTo)}</div></div>
   <div><div class="muted">STAY DATES</div><div style="font-weight:600;margin-top:2px">${escapeHtml(row.check_in_date)} → ${escapeHtml(row.check_out_date)} (${nights} night${nights > 1 ? "s" : ""})</div></div>
 </div>
+${foodTable}
 <table>
   <thead><tr><th>Description</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">Amount</th></tr></thead>
   <tbody>
     ${roomLine}
     <tr><td>Extra charges</td><td class="num">—</td><td class="num">—</td><td class="num">${escapeHtml(money(bill.extra_charges))}</td></tr>
-    <tr><td>Room service (restaurant)</td><td class="num">—</td><td class="num">—</td><td class="num">${escapeHtml(money(bill.restaurant_charges))}</td></tr>
+    <tr><td>${foodLines.length ? "Food (listed above)" : "Food"}</td><td class="num">—</td><td class="num">—</td><td class="num">${escapeHtml(money(bill.restaurant_charges))}</td></tr>
     <tr><td>Discount</td><td></td><td></td><td class="num">- ${escapeHtml(money(bill.discount_amount))}</td></tr>
     <tr><td>Tax (${Number(bill.tax_percent || 0)}%)</td><td></td><td></td><td class="num">${escapeHtml(money(bill.tax_amount))}</td></tr>
     <tr class="total"><td>Total Amount</td><td></td><td></td><td class="num">${escapeHtml(money(bill.total_amount))}</td></tr>
   </tbody>
 </table>
-<h3 style="margin:22px 0 4px;font-size:13px;text-transform:uppercase;color:#415659">Payments Received</h3>
+<h3>Payments Received</h3>
 <table>
   <thead><tr><th>Date</th><th>Mode</th><th>Reference</th><th class="num">Amount</th></tr></thead>
   <tbody>${payments}</tbody>
@@ -482,7 +500,7 @@ th{color:#667b7e;font-weight:700;font-size:11px;text-transform:uppercase}
               Payments ({detail.payments.length})
             </button>
             <button type="button" className={`drawer-tab${drawerTab === "orders" ? " active" : ""}`} onClick={() => setDrawerTab("orders")}>
-              Room Service ({roomService.length})
+              Food ({roomService.length})
             </button>
           </>
         )}
@@ -586,7 +604,7 @@ th{color:#667b7e;font-weight:700;font-size:11px;text-transform:uppercase}
             <div className="folio-summary">
               <div className="folio-line"><span>Room charges</span><span>{money(detail.room_charges)}</span></div>
               <div className="folio-line"><span>Extra charges</span><span>{money(detail.extra_charges)}</span></div>
-              <div className="folio-line"><span>Room service</span><span>{money(detail.restaurant_charges)}</span></div>
+              <div className="folio-line"><span>Food</span><span>{money(detail.restaurant_charges)}</span></div>
               <div className="folio-line"><span>Discount</span><span>- {money(detail.discount_amount)}</span></div>
               <div className="folio-line"><span>Tax ({detail.tax_percent}%)</span><span>{money(detail.tax_amount)}</span></div>
               <div className="folio-line total"><span>Grand Total</span><span>{money(detail.total_amount)}</span></div>
@@ -701,7 +719,7 @@ th{color:#667b7e;font-weight:700;font-size:11px;text-transform:uppercase}
                   </tr>
                 ))}
                 {roomService.length === 0 && (
-                  <tr><td colSpan={5} className="muted" style={{ textAlign: "center", padding: 20 }}>No room-service orders on this folio.</td></tr>
+                  <tr><td colSpan={5} className="muted" style={{ textAlign: "center", padding: 20 }}>No food orders on this folio.</td></tr>
                 )}
               </tbody>
             </table>
