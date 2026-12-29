@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight, Eye, Pencil, Trash2, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Eye, Pencil, Plus, Trash2, X } from "lucide-react";
 import client from "../api/client";
 import StatusBadge from "../components/StatusBadge";
 import CustomDropdown from "../components/CustomDropdown";
@@ -705,7 +705,7 @@ function PayrollTab({ employees, settings }) {
   const [month, setMonth] = useState(currentMonthStr());
   const [rows, setRows] = useState([]);
   const [search, setSearch] = useState("");
-  const [viewId, setViewId] = useState(null);
+  const [ledger, setLedger] = useState(null); // { id, adding } while the popup is open
   const [error, setError] = useState("");
 
   async function loadPayroll(m) {
@@ -758,7 +758,7 @@ function PayrollTab({ employees, settings }) {
     win.print();
   }
 
-  const viewRow = rows.find((r) => r.employee_id === viewId);
+  const viewRow = rows.find((r) => r.employee_id === ledger?.id);
   const query = search.trim().toLowerCase();
   const filtered = rows.filter((r) => !query || (r.full_name || "").toLowerCase().includes(query));
 
@@ -801,8 +801,12 @@ function PayrollTab({ employees, settings }) {
                     <td className="num">{money(r.advance_pending)}</td>
                     <td className="staff-actions">
                       <button type="button" className="secondary-btn row-btn" title="View payments and advances"
-                        aria-label={`View payments and advances of ${r.full_name}`} onClick={() => setViewId(r.employee_id)}>
+                        aria-label={`View payments and advances of ${r.full_name}`} onClick={() => setLedger({ id: r.employee_id, adding: false })}>
                         <Eye size={14} /> View
+                      </button>
+                      <button type="button" className="row-btn" title="Add a payment or advance"
+                        aria-label={`Add payment or advance for ${r.full_name}`} onClick={() => setLedger({ id: r.employee_id, adding: true })}>
+                        <Plus size={14} /> Add
                       </button>
                     </td>
                   </tr>
@@ -818,7 +822,8 @@ function PayrollTab({ employees, settings }) {
       </section>
 
       {viewRow && (
-        <PayrollLedger row={viewRow} month={month} onClose={() => setViewId(null)}
+        <PayrollLedger row={viewRow} employees={rows} month={month} startAdding={ledger.adding}
+          onSelect={(id) => setLedger({ id, adding: false })} onClose={() => setLedger(null)}
           onChange={() => loadPayroll(month)} onPrint={() => printPayslip(viewRow)} />
       )}
     </div>

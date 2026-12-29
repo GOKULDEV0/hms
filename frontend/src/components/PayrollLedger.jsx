@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Pencil, Plus, Printer, Trash2 } from "lucide-react";
 import client from "../api/client";
 import Modal from "./Modal";
@@ -24,18 +24,26 @@ function dateTimeInput(value) {
   return `${localDateISO(d)}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+const blankForm = (type, month) => ({
+  id: null, type, amount: "", mode: "Cash", month,
+  advance_deducted: "", paid_at: "", date: localDateISO(), reference: "", note: "",
+});
+
 // One employee's salary payments and advances, in a popup. `row` is their payroll line for `month`.
-export default function PayrollLedger({ row, month, onClose, onChange, onPrint }) {
+// `startAdding` opens the Add form straight away; `employees` fills the switcher in the header.
+export default function PayrollLedger({ row, employees, month, startAdding, onSelect, onClose, onChange, onPrint }) {
   const [entries, setEntries] = useState([]);
   const [pending, setPending] = useState(0);
   const [typeFilter, setTypeFilter] = useState("all");
   const [modeFilter, setModeFilter] = useState("all");
   const [monthFilter, setMonthFilter] = useState(month);
-  const [form, setForm] = useState(null);
+  const [form, setForm] = useState(() => (startAdding ? blankForm("payment", month) : null));
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState("");
   const employeeId = row.employee_id;
+  const shownId = useRef(employeeId);
+  shownId.current = employeeId;
 
   async function load() {
     try {
@@ -44,6 +52,8 @@ export default function PayrollLedger({ row, month, onClose, onChange, onPrint }
         client.get("/api/staff/advances", { params: { employee_id: employeeId } }),
         client.get(`/api/staff/advances/totals/${employeeId}`),
       ]);
+      // A slow reply for the previously chosen employee must not replace the current list.
+      if (shownId.current !== employeeId) return;
       setEntries([
         // A payment counts towards its salary month, an advance towards the month it was given.
         ...payments.data.map((p) => ({ type: "payment", id: p.id, date: p.paid_at, month: p.month, data: p })),
@@ -55,7 +65,11 @@ export default function PayrollLedger({ row, month, onClose, onChange, onPrint }
     }
   }
 
-  useEffect(() => { load(); }, [employeeId]);
+  useEffect(() => {
+    setEntries([]);
+    setPending(0);
+    load();
+  }, [employeeId]);
 
   const visible = entries.filter((e) =>
     (typeFilter === "all" || e.type === typeFilter) &&
@@ -65,10 +79,7 @@ export default function PayrollLedger({ row, month, onClose, onChange, onPrint }
 
   function openAdd() {
     setFormError("");
-    setForm({
-      id: null, type: typeFilter === "advance" ? "advance" : "payment", amount: "", mode: "Cash",
-      month: monthFilter || month, advance_deducted: "", paid_at: "", date: localDateISO(), reference: "", note: "",
-    });
+    setForm(blankForm(typeFilter === "advance" ? "advance" : "payment", monthFilter || month));
   }
 
   function openEdit(entry) {
@@ -142,7 +153,15 @@ export default function PayrollLedger({ row, month, onClose, onChange, onPrint }
   return (
     <>
       {/* While the form or the delete question is on top, Escape must not also close this popup. */}
-      <Modal open onClose={() => { if (!form && !deleteTarget) onClose(); }} title={`${row.full_name}: payments & advances`} size="wide">
+      <Modal open onClose={() => { if (!form && !deleteTarget) onClose(); }} title="Payments & advances" size="ledger"
+        headerExtra={
+          <CustomDropdown
+            value={String(employeeId)}
+            allowCustom={false}
+            options={employees.map((e) => ({ value: String(e.employee_id), label: e.full_name }))}
+            onChange={(id) => onSelect(Number(id))}
+          />
+        }>
         <div className="ledger-toolbar">
           <div className="ui-field">
             <label>Type</label>

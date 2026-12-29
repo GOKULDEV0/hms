@@ -1935,6 +1935,32 @@
 .rc-day.is-edge { background: var(--brand-600); color: #fff; }
 
 /* ---------- Payroll popup: payments and advances ---------- */
+.ui-modal.ledger {
+  width: min(1180px, 96vw);
+  max-height: 94vh;
+}
+.ui-modal-head-extra {
+  margin-left: auto;
+  margin-right: 10px;
+  width: 260px;
+  max-width: 45%;
+}
+.payroll-table td.staff-actions {
+  display: table-cell;
+  white-space: nowrap;
+}
+/* View and Add stay on screen when the columns are wider than the window */
+.payroll-table td.staff-actions {
+  position: sticky;
+  right: 0;
+  background: var(--bg-surface);
+}
+.payroll-table .staff-name {
+  white-space: nowrap;
+}
+.payroll-table .staff-actions .row-btn + .row-btn {
+  margin-left: 6px;
+}
 .ledger-toolbar {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
@@ -1948,8 +1974,8 @@
 }
 .ledger-list {
   overflow: auto;
-  max-height: 46vh;
-  min-height: 200px;
+  max-height: 56vh;
+  min-height: 340px;
 }
 @media (max-width: 600px) {
   .ledger-toolbar {
