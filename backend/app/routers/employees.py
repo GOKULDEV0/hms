@@ -104,6 +104,7 @@ def delete_employee(
     has_records = (
         db.query(models.Attendance).filter(models.Attendance.employee_id == employee_id).first()
         or db.query(models.SalaryPayment).filter(models.SalaryPayment.employee_id == employee_id).first()
+        or db.query(models.EmployeeAdvance).filter(models.EmployeeAdvance.employee_id == employee_id).first()
     )
     if has_records:
         employee.is_active = False

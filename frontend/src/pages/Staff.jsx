@@ -5,6 +5,7 @@ import StatusBadge from "../components/StatusBadge";
 import CustomDropdown from "../components/CustomDropdown";
 import CalendarPicker from "../components/CalendarPicker";
 import PageTitle from "../components/PageTitle";
+import AdvancePanel from "../components/AdvancePanel";
 import Modal from "../components/Modal";
 import ConfirmDialog from "../components/ConfirmDialog";
 import { toastError, toastSuccess } from "../components/ErrorToast";
@@ -719,6 +720,7 @@ function PayrollTab({ employees, settings }) {
   const [editingPay, setEditingPay] = useState(null);
   const [deletePayTarget, setDeletePayTarget] = useState(null);
   const [error, setError] = useState("");
+  const [payVersion, setPayVersion] = useState(0);
 
   async function loadPayroll(m) {
     setError("");
@@ -760,8 +762,8 @@ function PayrollTab({ employees, settings }) {
     setError("");
     const amt = Number(payForm.amount);
     const adv = Number(payForm.advance_deducted) || 0;
-    if (!amt || amt <= 0) return setError("Enter a payment amount greater than zero");
     if (adv < 0) return setError("Advance deducted cannot be negative");
+    if (amt < 0 || (!amt && !adv)) return setError("Enter a payment amount greater than zero");
     try {
       await client.post("/api/staff/salary-payments", {
         employee_id: employeeId,
@@ -775,6 +777,7 @@ function PayrollTab({ employees, settings }) {
       });
       setPayForm({ amount: "", advance_deducted: "", mode: "", reference: "", notes: "", paid_at: "" });
       toastSuccess("Salary payment recorded");
+      setPayVersion((v) => v + 1);
       await loadEmployeePayments(employeeId, month);
       await loadPayroll(month);
     } catch (err) {
@@ -797,6 +800,7 @@ function PayrollTab({ employees, settings }) {
       });
       setEditingPay(null);
       toastSuccess("Payment updated");
+      setPayVersion((v) => v + 1);
       await loadEmployeePayments(expandedId, month);
       await loadPayroll(month);
     } catch (err) {
@@ -810,6 +814,7 @@ function PayrollTab({ employees, settings }) {
       await client.delete(`/api/staff/salary-payments/${deletePayTarget.id}`);
       setDeletePayTarget(null);
       toastSuccess("Payment deleted");
+      setPayVersion((v) => v + 1);
       await loadEmployeePayments(expandedId, month);
       await loadPayroll(month);
     } catch (err) {
@@ -867,13 +872,13 @@ function PayrollTab({ employees, settings }) {
       {error && <div className="error-box">{error}</div>}
 
       <section className="card">
-        <div className="scroll-card-body">
+        <div className="scroll-card-body payroll-scroll">
           <table className="staff-table payroll-table">
             <thead>
               <tr>
                 <th>Employee</th><th className="num">Salary</th><th className="num">Present</th><th className="num">Half</th>
                 <th className="num">Off (Paid)</th><th className="num">Absent</th><th className="num">Calculated</th>
-                <th className="num">Paid</th><th className="num">Balance</th><th></th>
+                <th className="num">Paid</th><th className="num">Balance</th><th className="num">Advance pending</th><th></th>
               </tr>
             </thead>
             <tbody>
@@ -894,6 +899,7 @@ function PayrollTab({ employees, settings }) {
                     <td className="num">{money(r.calculated_amount)}</td>
                     <td className="num">{money(r.paid_this_month)}</td>
                     <td className="num">{money(r.balance)}</td>
+                    <td className="num">{money(r.advance_pending)}</td>
                     <td className="staff-actions">
                       <button type="button"
                         className={`secondary-btn row-btn${expandedId === r.employee_id ? " is-open" : ""}`}
@@ -904,16 +910,17 @@ function PayrollTab({ employees, settings }) {
                   </tr>
                   {expandedId === r.employee_id && (
                     <tr className="staff-detail-row">
-                      <td colSpan={10}>
+                      <td colSpan={11}>
                         <div className="bill-detail">
                           <div className="staff-summary">
                             <strong>{r.full_name}: {month}</strong>
                             <button type="button" className="secondary-btn" onClick={() => printPayslip(r)}>Print payslip</button>
                           </div>
+                          <AdvancePanel employeeId={r.employee_id} version={payVersion} onChange={() => loadPayroll(month)} />
                           <div className="bill-pay-row">
                             <input placeholder="Amount paid" type="number" min="0" step="0.01" value={payForm.amount}
                               onChange={(e) => setPayForm({ ...payForm, amount: e.target.value })} />
-                            <input placeholder="Advance deducted" type="number" min="0" step="0.01" value={payForm.advance_deducted}
+                            <input placeholder={`Advance deducted (max ${money(r.advance_pending)})`} type="number" min="0" max={r.advance_pending} step="0.01" value={payForm.advance_deducted}
                               onChange={(e) => setPayForm({ ...payForm, advance_deducted: e.target.value })} />
                             <input placeholder="Mode (Cash/UPI)" value={payForm.mode}
                               onChange={(e) => setPayForm({ ...payForm, mode: e.target.value })} />
@@ -964,7 +971,7 @@ function PayrollTab({ employees, settings }) {
                 </Fragment>
               ))}
               {filtered.length === 0 && (
-                <tr><td colSpan={10} className="muted">
+                <tr><td colSpan={11} className="muted">
                   {rows.length === 0 ? "No employees added yet." : "No employees match your search."}
                 </td></tr>
               )}
@@ -993,7 +1000,7 @@ function PayrollTab({ employees, settings }) {
             </div>
             <div className="ui-field">
               <label>Amount Paid</label>
-              <input type="number" min="0.01" step="0.01" value={editingPay.amount} onChange={(e) => setEditingPay({ ...editingPay, amount: e.target.value })} required />
+              <input type="number" min="0" step="0.01" value={editingPay.amount} onChange={(e) => setEditingPay({ ...editingPay, amount: e.target.value })} required />
             </div>
             <div className="ui-field">
               <label>Advance Deducted</label>

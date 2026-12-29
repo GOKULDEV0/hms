@@ -2533,3 +2533,45 @@ a.stat-tile {
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
   z-index: 100;
 }
+
+/* Payroll detail stays within the visible width while the wide table scrolls sideways. */
+.payroll-scroll {
+  container-type: inline-size;
+}
+
+.payroll-scroll .staff-detail-row .bill-detail {
+  position: sticky;
+  left: 0;
+  box-sizing: border-box;
+  width: 100cqw;
+}
+
+.payroll-scroll .bill-pay-row {
+  flex-wrap: wrap;
+}
+
+.payroll-scroll .bill-pay-row > input {
+  flex: 1 1 140px;
+}
+
+/* Phones: tighten the advance and payment history so their edit / delete buttons stay reachable. */
+@media (max-width: 640px) {
+  .payroll-scroll .staff-history {
+    display: block;
+    overflow-x: auto;
+    min-width: 0;
+  }
+
+  .payroll-scroll .staff-history th,
+  .payroll-scroll .staff-history td {
+    padding: 8px 5px;
+    font-size: 12px;
+  }
+
+  /* Stack edit above delete so both fit on the screen. */
+  .payroll-scroll .staff-history td.staff-actions {
+    width: 48px;
+    min-width: 48px;
+    white-space: normal;
+  }
+}

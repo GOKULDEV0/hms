@@ -11,7 +11,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from .database import Base, engine, SessionLocal
 from . import models
 from .security import hash_password
-from .routers import auth, houses, guests, bookings, billing, companies, employees, housekeeping, staff, inventory, maintenance, restaurant, reports, notifications, services, feedback, settings, outside_housekeeping
+from .routers import auth, houses, guests, bookings, billing, companies, employees, housekeeping, staff, inventory, maintenance, restaurant, reports, notifications, services, feedback, settings, outside_housekeeping, me
 
 Base.metadata.create_all(bind=engine)
 
@@ -34,6 +34,7 @@ _NEW_COLUMNS = [
     ("salary_payments", "mode", "VARCHAR", "VARCHAR"),
     ("salary_payments", "reference", "VARCHAR", "VARCHAR"),
     ("salary_payments", "notes", "TEXT", "TEXT"),
+    ("salary_payments", "advance_tracked", "BOOLEAN DEFAULT 0", "BOOLEAN DEFAULT FALSE"),
     ("inventory_items", "is_active", "BOOLEAN DEFAULT 1", "BOOLEAN DEFAULT TRUE"),
     ("stock_transactions", "vendor_name", "VARCHAR", "VARCHAR"),
     ("stock_transactions", "reference", "VARCHAR", "VARCHAR"),
@@ -51,8 +52,16 @@ def _migrate_schema():
     """Add columns introduced after the DB file was first created (no Alembic in this project)."""
     if engine.dialect.name != "sqlite":
         with engine.connect() as conn:
+            # ALTER TABLE locks the whole table even when the column already exists, which can
+            # deadlock against a server that is still running during a redeploy, so only add missing ones.
+            existing = {
+                (row[0], row[1]) for row in conn.exec_driver_sql(
+                    "SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = current_schema()"
+                )
+            }
             for table, col, _sq_type, pg_type in _NEW_COLUMNS:
-                conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {col} {pg_type}")
+                if (table, col) not in existing:
+                    conn.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {col} {pg_type}")
             conn.commit()
         with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
             conn.exec_driver_sql("ALTER TYPE attendancestatus ADD VALUE IF NOT EXISTS 'off'")
@@ -229,6 +238,7 @@ app.include_router(notifications.router)
 app.include_router(services.router)
 app.include_router(feedback.router)
 app.include_router(settings.router)
+app.include_router(me.router)
 
 
 @app.get("/api/health")

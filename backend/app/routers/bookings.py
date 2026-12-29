@@ -1,4 +1,3 @@
-import json
 import random
 import string
 from datetime import date, datetime, timedelta
@@ -11,7 +10,7 @@ from .. import models, schemas
 from ..database import get_db
 from ..deps import get_current_user, require_roles
 from ..billing_logic import recompute_bill, apply_company_discount, bill_for_booking
-from ..service_logic import CHECKOUT_SERVICE, room_services
+from ..service_logic import create_checkout_tasks, work_lock
 from ..timeutil import hotel_now, hotel_today
 
 router = APIRouter(prefix="/api/bookings", tags=["bookings"])
@@ -571,54 +570,19 @@ def check_in(booking_id: int, payload: schemas.CheckInIn | None = None, db: Sess
     return _with_details(booking)
 
 
-def _auto_create_cleaning_tasks(db: Session, booking: models.Booking):
-    """After checkout, queue a pending cleaning task for each booked room that has the
-    'Checkout housekeeping' service set (and for the house's shared halls/bathrooms on a
-    whole-house stay or once all rooms in a group stay have checked out), skipping any space
-    that already has an active (not-done) task."""
-    include_shared = booking.booking_type == models.BookingType.whole_house
-    if not include_shared and booking.group_code:
-        still_active = db.query(models.Booking).filter(
-            models.Booking.group_code == booking.group_code,
-            models.Booking.id != booking.id,
-            models.Booking.status.in_([models.BookingStatus.booked, models.BookingStatus.checked_in]),
-        ).count()
-        include_shared = still_active == 0
-
-    if include_shared:
-        spaces = db.query(models.Space).filter(models.Space.house_id == booking.house_id).all()
-    else:
-        spaces = [bs.space for bs in booking.spaces if bs.space is not None]
-
-    for space in spaces:
-        if space.kind == models.SpaceKind.room and CHECKOUT_SERVICE not in room_services(space):
-            continue
-        existing = db.query(models.HousekeepingTask).filter(
-            models.HousekeepingTask.space_id == space.id,
-            models.HousekeepingTask.status != models.HousekeepingStatus.done,
-        ).first()
-        if existing:
-            continue
-        checklist = [{"label": label, "done": False} for label in schemas.DEFAULT_CHECKLIST]
-        db.add(models.HousekeepingTask(
-            space_id=space.id,
-            checklist_json=json.dumps(checklist),
-            notes=f"Auto-created after checkout of booking {booking.booking_code}",
-            created_at=hotel_now(),
-        ))
-
-
 @router.post("/{booking_id}/check-out", response_model=schemas.BookingOut)
 def check_out(booking_id: int, db: Session = Depends(get_db), _=Depends(_FRONT_DESK_ROLES)):
-    booking = db.query(models.Booking).filter(models.Booking.id == booking_id).first()
-    if not booking:
-        raise HTTPException(status_code=404, detail="Booking not found")
-    if booking.status != models.BookingStatus.checked_in:
-        raise HTTPException(status_code=400, detail=f"Cannot check out a booking with status {booking.status.value}")
-    booking.status = models.BookingStatus.checked_out
-    booking.actual_check_out = hotel_now()
-    _auto_create_cleaning_tasks(db, booking)
-    db.commit()
+    with work_lock(db):
+        booking = db.query(models.Booking).filter(models.Booking.id == booking_id).first()
+        if not booking:
+            raise HTTPException(status_code=404, detail="Booking not found")
+        if booking.status != models.BookingStatus.checked_in:
+            raise HTTPException(status_code=400, detail=f"Cannot check out a booking with status {booking.status.value}")
+        booking.status = models.BookingStatus.checked_out
+        booking.actual_check_out = hotel_now()
+        db.flush()
+        create_checkout_tasks(db, booking)
+        db.commit()
     db.refresh(booking)
     return _with_details(booking)
 

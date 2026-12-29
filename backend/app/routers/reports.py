@@ -9,6 +9,7 @@ from ..database import get_db
 from ..deps import require_roles
 from ..timeutil import hotel_today
 from .inventory import _current_stock, _item_to_out
+from ..payroll_logic import advance_totals
 
 router = APIRouter(prefix="/api/reports", tags=["reports"])
 
@@ -105,7 +106,9 @@ def dashboard_summary(db: Session = Depends(get_db), current_user: models.User =
     payroll_pending_month = 0.0
     month_str = today.strftime("%Y-%m")
     for emp in db.query(models.Employee).all():
-        paid = db.query(func.coalesce(func.sum(models.SalaryPayment.amount), 0)).filter(
+        paid = db.query(func.coalesce(func.sum(
+            models.SalaryPayment.amount + func.coalesce(models.SalaryPayment.advance_deducted, 0)
+        ), 0)).filter(
             models.SalaryPayment.employee_id == emp.id,
             models.SalaryPayment.month == month_str,
         ).scalar()
@@ -374,6 +377,52 @@ def revenue_report(
     )
 
 
+def workday_hours_setting(db: Session) -> float:
+    setting = db.query(models.AppSetting).order_by(models.AppSetting.id.asc()).first()
+    return setting.workday_hours if setting and setting.workday_hours else 8.0
+
+
+def payroll_row(db: Session, emp: models.Employee, month: str, start: date, end: date, workday_hours: float) -> schemas.EmployeePayroll:
+    payments = db.query(models.SalaryPayment).filter(
+        models.SalaryPayment.employee_id == emp.id,
+        models.SalaryPayment.month == month,
+    ).all()
+    paid = sum((p.amount or 0) + (p.advance_deducted or 0) for p in payments)
+    attendance = db.query(models.Attendance).filter(
+        models.Attendance.employee_id == emp.id,
+        models.Attendance.date >= start,
+        models.Attendance.date < end,
+    ).all()
+    present = sum(1 for a in attendance if a.status == models.AttendanceStatus.present)
+    absent = sum(1 for a in attendance if a.status == models.AttendanceStatus.absent)
+    half_day = sum(1 for a in attendance if a.status == models.AttendanceStatus.half_day)
+    off_days = sum(1 for a in attendance if a.status == models.AttendanceStatus.off)
+    hourly = sum(1 for a in attendance if a.status == models.AttendanceStatus.hourly)
+    hours_total = sum((a.hours_worked or 0) for a in attendance if a.status == models.AttendanceStatus.hourly)
+
+    days_in_month = (end - start).days
+    per_day = (emp.salary or 0) / days_in_month if days_in_month else 0
+    worked_units = present + off_days + half_day * 0.5 + (hours_total / workday_hours)
+    calculated_amount = round(per_day * worked_units, 2)
+
+    return schemas.EmployeePayroll(
+        employee_id=emp.id,
+        full_name=emp.full_name,
+        role=emp.role,
+        salary=emp.salary,
+        paid_this_month=round(paid, 2),
+        days_present=present,
+        days_absent=absent,
+        days_half_day=half_day,
+        days_off=off_days,
+        days_hourly=hourly,
+        hours_worked_total=round(hours_total, 2),
+        calculated_amount=calculated_amount,
+        balance=round(calculated_amount - paid, 2),
+        advance_pending=advance_totals(db, emp.id)["pending"],
+    )
+
+
 @router.get("/payroll", response_model=schemas.PayrollReport)
 def payroll_report(month: str, db: Session = Depends(get_db), _=Depends(_FINANCE_REPORT_ROLES)):
     import re
@@ -386,51 +435,10 @@ def payroll_report(month: str, db: Session = Depends(get_db), _=Depends(_FINANCE
     except ValueError:
         raise HTTPException(status_code=400, detail="month must be in YYYY-MM format")
 
-    setting = db.query(models.AppSetting).order_by(models.AppSetting.id.asc()).first()
-    workday_hours = (setting.workday_hours if setting and setting.workday_hours else 8.0)
-
+    workday_hours = workday_hours_setting(db)
     employees = db.query(models.Employee).order_by(models.Employee.full_name).all()
-    result = []
-    total_paid = 0.0
-    for emp in employees:
-        payments = db.query(models.SalaryPayment).filter(
-            models.SalaryPayment.employee_id == emp.id,
-            models.SalaryPayment.month == month,
-        ).all()
-        paid = sum((p.amount or 0) + (p.advance_deducted or 0) for p in payments)
-        attendance = db.query(models.Attendance).filter(
-            models.Attendance.employee_id == emp.id,
-            models.Attendance.date >= start,
-            models.Attendance.date < end,
-        ).all()
-        present = sum(1 for a in attendance if a.status == models.AttendanceStatus.present)
-        absent = sum(1 for a in attendance if a.status == models.AttendanceStatus.absent)
-        half_day = sum(1 for a in attendance if a.status == models.AttendanceStatus.half_day)
-        off_days = sum(1 for a in attendance if a.status == models.AttendanceStatus.off)
-        hourly = sum(1 for a in attendance if a.status == models.AttendanceStatus.hourly)
-        hours_total = sum((a.hours_worked or 0) for a in attendance if a.status == models.AttendanceStatus.hourly)
-
-        days_in_month = (end - start).days
-        per_day = (emp.salary or 0) / days_in_month if days_in_month else 0
-        worked_units = present + off_days + half_day * 0.5 + (hours_total / workday_hours)
-        calculated_amount = round(per_day * worked_units, 2)
-
-        result.append(schemas.EmployeePayroll(
-            employee_id=emp.id,
-            full_name=emp.full_name,
-            role=emp.role,
-            salary=emp.salary,
-            paid_this_month=round(paid, 2),
-            days_present=present,
-            days_absent=absent,
-            days_half_day=half_day,
-            days_off=off_days,
-            days_hourly=hourly,
-            hours_worked_total=round(hours_total, 2),
-            calculated_amount=calculated_amount,
-            balance=round(calculated_amount - paid, 2),
-        ))
-        total_paid += paid
+    result = [payroll_row(db, emp, month, start, end, workday_hours) for emp in employees]
+    total_paid = sum(r.paid_this_month for r in result)
 
     return schemas.PayrollReport(month=month, total_paid=round(total_paid, 2), employees=result)
 

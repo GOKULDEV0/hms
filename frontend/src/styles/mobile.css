@@ -495,3 +495,37 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* Phones: each work item is a card, so Start / Done are visible without scrolling sideways. */
+@media (max-width: 640px) {
+  .ui-table.work-table {
+    display: block;
+    min-width: 0;
+  }
+
+  .work-table thead {
+    display: none;
+  }
+
+  .work-table tbody,
+  .work-table tr,
+  .work-table tbody td {
+    display: block;
+    width: auto !important;
+  }
+
+  .work-table tr {
+    padding: 10px 0;
+    border-bottom: 1px solid var(--border-subtle, #e3e5ea);
+  }
+
+  .work-table tbody td {
+    border: 0;
+    padding: 4px 14px;
+  }
+
+  .work-table .ui-row-actions {
+    justify-content: flex-start;
+    flex-wrap: wrap;
+  }
+}

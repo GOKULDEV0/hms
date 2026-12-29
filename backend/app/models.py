@@ -392,10 +392,24 @@ class SalaryPayment(Base):
     month = Column(String, nullable=False)  # "2026-12"
     amount = Column(Float, nullable=False)
     advance_deducted = Column(Float, default=0)
+    # False on payments recorded before advances were tracked; those don't reduce the pending advance.
+    advance_tracked = Column(Boolean, default=False)
     mode = Column(String, nullable=True)
     reference = Column(String, nullable=True)
     notes = Column(Text, nullable=True)
     paid_at = Column(DateTime, default=datetime.utcnow)
+
+
+class EmployeeAdvance(Base):
+    """Money given to an employee ahead of salary, recovered through SalaryPayment.advance_deducted."""
+    __tablename__ = "employee_advances"
+
+    id = Column(Integer, primary_key=True)
+    employee_id = Column(Integer, ForeignKey("employees.id"), nullable=False, index=True)
+    amount = Column(Float, nullable=False)
+    mode = Column(String, nullable=True)
+    note = Column(Text, nullable=True)
+    given_at = Column(DateTime, default=datetime.utcnow)
 
 
 # ---------- Inventory ----------

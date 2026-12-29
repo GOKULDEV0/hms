@@ -8,7 +8,7 @@ from .. import models, schemas
 from ..database import get_db
 from ..deps import get_current_user, require_roles
 from ..schemas import DEFAULT_CHECKLIST
-from ..service_logic import run_auto_assign
+from ..service_logic import assign_work, run_auto_assign, work_lock
 from ..timeutil import hotel_now
 
 router = APIRouter(prefix="/api/housekeeping", tags=["housekeeping"])
@@ -93,17 +93,27 @@ def create_task(payload: schemas.HousekeepingTaskCreate, db: Session = Depends(g
     labels = payload.checklist if payload.checklist is not None else DEFAULT_CHECKLIST
     checklist = [{"label": label, "done": False} for label in labels]
 
-    task = models.HousekeepingTask(
-        space_id=payload.space_id,
-        assigned_to=payload.assigned_to,
-        checklist_json=json.dumps(checklist),
-        notes=payload.notes,
-        priority=payload.priority or "normal",
-        due_date=payload.due_date,
-        created_at=hotel_now(),
-    )
-    db.add(task)
-    db.commit()
+    with work_lock(db):
+        duplicate = db.query(models.HousekeepingTask.id).filter(
+            models.HousekeepingTask.space_id == payload.space_id,
+            models.HousekeepingTask.status != models.HousekeepingStatus.done,
+        ).first()
+        if duplicate:
+            raise HTTPException(status_code=409, detail="This room already has an unfinished cleaning task")
+        task = models.HousekeepingTask(
+            space_id=payload.space_id,
+            assigned_to=payload.assigned_to,
+            checklist_json=json.dumps(checklist),
+            notes=payload.notes,
+            priority=payload.priority or "normal",
+            due_date=payload.due_date,
+            created_at=hotel_now(),
+        )
+        db.add(task)
+        db.flush()
+        db.refresh(task)
+        assign_work(db, [task], [])
+        db.commit()
     db.refresh(task)
     return _task_to_out(task)
 

@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from .. import models, schemas
 from ..database import get_db
 from ..deps import get_current_user
-from ..service_logic import DAILY_SERVICES, run_auto_assign, sync_daily_services
+from ..service_logic import DAILY_SERVICES, run_auto_assign
 from ..timeutil import hotel_now
 
 router = APIRouter(prefix="/api/services", tags=["services"])
@@ -20,8 +20,7 @@ def _linked_employee_id(db: Session, user: models.User) -> int | None:
 @router.get("/daily")
 def daily_list(on_date: date | None = None, db: Session = Depends(get_db), current_user: models.User = Depends(get_current_user)):
     on_date = on_date or hotel_now().date()
-    sync_daily_services(db, on_date)
-    # Also run auto-assign once per morning if past auto_assign_time.
+    # Creates and assigns today's work if it is not there yet.
     try:
         run_auto_assign(db, hotel_now().date(), force=False)
     except Exception:

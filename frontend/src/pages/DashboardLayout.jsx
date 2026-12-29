@@ -21,6 +21,7 @@ import {
   ShieldCheck,
   Sparkles,
   Sun,
+  UserRound,
   Users,
   UtensilsCrossed,
   Wrench,
@@ -32,6 +33,7 @@ import ErrorToast, { toastError, toastSuccess } from "../components/ErrorToast";
 import Modal from "../components/Modal";
 import api from "../api/client";
 import { errorMessage } from "../utils/errors";
+import { isStaffApp } from "../utils/appMode";
 
 const NAV_GROUPS = [
   {
@@ -46,6 +48,7 @@ const NAV_GROUPS = [
       { to: "/front-desk", label: "Front Desk", icon: CalendarCheck, roles: ["admin", "manager", "receptionist"] },
       { to: "/room-calendar", label: "Room Calendar", icon: CalendarDays, roles: ["admin", "manager", "receptionist"] },
       { to: "/housekeeping", label: "Housekeeping", icon: Sparkles },
+      { to: "/my", label: "My Attendance & Salary", icon: UserRound, roles: ["housekeeping"] },
       { to: "/maintenance", label: "Maintenance", icon: Wrench },
       { to: "/restaurant", label: "Restaurant", icon: UtensilsCrossed, roles: ["admin", "manager", "receptionist"] },
     ],
@@ -179,7 +182,9 @@ export default function DashboardLayout() {
 
         <nav>
           {NAV_GROUPS.map((group) => {
-            const visible = group.items.filter((item) => !item.roles || item.roles.includes(role));
+            const visible = group.items.filter((item) =>
+              isStaffApp(role) ? ["/housekeeping", "/my"].includes(item.to) : !item.roles || item.roles.includes(role)
+            );
             if (visible.length === 0) return null;
             return (
               <div className="nav-group" key={group.label}>
@@ -212,7 +217,7 @@ export default function DashboardLayout() {
 
         <div className="sidebar-footer">
           <div className="sidebar-tools-row" role="toolbar" aria-label="Quick actions">
-            <NotificationBell variant="sidebar-icon" />
+            {!isStaffApp(role) && <NotificationBell variant="sidebar-icon" />}
             <button
               type="button"
               className="sidebar-icon-btn"

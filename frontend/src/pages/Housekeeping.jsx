@@ -23,6 +23,7 @@ import OutsideCrewTab from "../components/OutsideCrewTab";
 import { toastError, toastSuccess } from "../components/ErrorToast";
 import { localDateISO, statusLabel } from "../utils/format";
 import { errorMessage } from "../utils/errors";
+import { isStaffApp } from "../utils/appMode";
 
 const TABS = [
   { key: "rooms", label: "Room Board" },
@@ -172,7 +173,7 @@ function WorkTab({ rows, employees, isHousekeepingUser, unlinkedEmployee, servic
         {filtered.length === 0 ? (
           <EmptyState icon={ClipboardList} title="No housekeeping work" description="Queue cleaning tasks in Room Board or send linen to laundry." />
         ) : (
-          <table className="ui-table">
+          <table className="ui-table work-table">
             <thead>
               <tr><th>Date &amp; Time</th><th>Room</th><th>Task</th><th>Assigned To</th><th>Status</th><th className="actions">Actions</th></tr>
             </thead>
@@ -672,7 +673,7 @@ export default function Housekeeping() {
       </PageTitle>
 
       <div className="tabs" role="tablist">
-        {TABS.filter((t) => !t.adminOnly || canManageStaff).map((t) => (
+        {TABS.filter((t) => (isStaffApp(user?.role) ? t.key === "work" : !t.adminOnly || canManageStaff)).map((t) => (
           <button key={t.key} type="button" role="tab" aria-selected={tab === t.key} className={`tab-btn${tab === t.key ? " active" : ""}`} onClick={() => setTab(t.key)}>
             {t.label}
           </button>

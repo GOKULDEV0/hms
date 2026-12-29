@@ -1,4 +1,4 @@
-import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import Login from "./pages/Login";
 import DashboardLayout from "./pages/DashboardLayout";
@@ -18,6 +18,8 @@ import Dashboard from "./pages/Dashboard";
 import Users from "./pages/Users";
 import Settings from "./pages/Settings";
 import Notifications from "./pages/Notifications";
+import MyProfile from "./pages/MyProfile";
+import { isStaffApp } from "./utils/appMode";
 
 function homeForRole(role) {
   return role === "housekeeping" ? "/housekeeping" : "/";
@@ -39,6 +41,15 @@ function PrivateRoute({ children }) {
     );
   }
   if (!user) return <Navigate to="/login" replace />;
+  return children;
+}
+
+function StaffAppGuard({ children }) {
+  const { user } = useAuth();
+  const { pathname } = useLocation();
+  if (isStaffApp(user?.role) && !["/housekeeping", "/my"].includes(pathname)) {
+    return <Navigate to="/housekeeping" replace />;
+  }
   return children;
 }
 
@@ -67,7 +78,9 @@ export default function App() {
             path="/"
             element={
               <PrivateRoute>
-                <DashboardLayout />
+                <StaffAppGuard>
+                  <DashboardLayout />
+                </StaffAppGuard>
               </PrivateRoute>
             }
           >
@@ -86,6 +99,7 @@ export default function App() {
             <Route path="reports" element={<RequireRole roles={["admin", "manager", "receptionist"]}><Reports /></RequireRole>} />
             <Route path="users" element={<RequireRole roles={["admin"]}><Users /></RequireRole>} />
             <Route path="settings" element={<RequireRole roles={["admin", "manager"]}><Settings /></RequireRole>} />
+            <Route path="my" element={<MyProfile />} />
             <Route path="notifications" element={<Notifications />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Route>

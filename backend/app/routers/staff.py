@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 from .. import models, schemas
 from ..database import get_db
 from ..deps import get_current_user, require_roles
+from ..payroll_logic import advance_totals
 from ..timeutil import hotel_now
 
 router = APIRouter(prefix="/api/staff", tags=["staff"])
@@ -26,6 +27,22 @@ def _validate_month(month: str) -> None:
         date_type(year, mon, 1)
     except (ValueError, TypeError):
         raise HTTPException(status_code=400, detail="month must be in YYYY-MM format")
+
+
+def _check_payment(amount, deducted) -> None:
+    if deducted is None or deducted < 0:
+        raise HTTPException(status_code=400, detail="Advance deducted cannot be negative")
+    # A salary fully used up by the advance is recorded with nothing paid out.
+    if amount is None or amount < 0 or (amount == 0 and deducted == 0):
+        raise HTTPException(status_code=400, detail="Payment amount must be greater than zero")
+
+
+def _check_deduction(db: Session, employee_id: int, deducted: float, exclude_payment_id: int | None = None) -> None:
+    if not deducted:
+        return
+    pending = advance_totals(db, employee_id, exclude_payment_id)["pending"]
+    if deducted - pending > 0.005:
+        raise HTTPException(status_code=400, detail=f"Only {max(pending, 0):.2f} advance is pending; you cannot deduct {deducted:.2f}")
 
 
 @router.get("/attendance", response_model=list[schemas.AttendanceOut])
@@ -130,11 +147,10 @@ def create_salary_payment(payload: schemas.SalaryPaymentCreate, db: Session = De
     _validate_month(payload.month)
     if not db.query(models.Employee.id).filter(models.Employee.id == payload.employee_id).first():
         raise HTTPException(status_code=404, detail="Employee not found")
-    if payload.amount <= 0:
-        raise HTTPException(status_code=400, detail="Payment amount must be greater than zero")
-    if payload.advance_deducted < 0:
-        raise HTTPException(status_code=400, detail="Advance deducted cannot be negative")
+    _check_payment(payload.amount, payload.advance_deducted)
+    _check_deduction(db, payload.employee_id, payload.advance_deducted)
     data = payload.model_dump()
+    data["advance_tracked"] = True
     if data.get("paid_at") is None:
         data["paid_at"] = hotel_now()
     payment = models.SalaryPayment(**data)
@@ -157,12 +173,12 @@ def update_salary_payment(
     data = payload.model_dump(exclude_unset=True)
     if "month" in data and data["month"] is not None:
         _validate_month(data["month"])
-    if "amount" in data:
-        if data["amount"] is None or data["amount"] <= 0:
-            raise HTTPException(status_code=400, detail="Payment amount must be greater than zero")
-    if "advance_deducted" in data:
-        if data["advance_deducted"] is None or data["advance_deducted"] < 0:
-            raise HTTPException(status_code=400, detail="Advance deducted cannot be negative")
+    amount = data["amount"] if "amount" in data else payment.amount
+    deducted = data["advance_deducted"] if "advance_deducted" in data else (payment.advance_deducted or 0)
+    _check_payment(amount, deducted)
+    if deducted != (payment.advance_deducted or 0):
+        _check_deduction(db, payment.employee_id, deducted, exclude_payment_id=payment.id)
+        payment.advance_tracked = True
     for field, value in data.items():
         if field == "paid_at" and value is None:
             continue
@@ -182,6 +198,71 @@ def delete_salary_payment(
     if not payment:
         raise HTTPException(status_code=404, detail="Salary payment not found")
     db.delete(payment)
+    db.commit()
+    return {"ok": True}
+
+
+# ---------- Advances ----------
+
+def _advance_or_404(db: Session, advance_id: int) -> models.EmployeeAdvance:
+    advance = db.query(models.EmployeeAdvance).filter(models.EmployeeAdvance.id == advance_id).first()
+    if not advance:
+        raise HTTPException(status_code=404, detail="Advance not found")
+    return advance
+
+
+@router.get("/advances", response_model=list[schemas.AdvanceOut])
+def list_advances(employee_id: int, db: Session = Depends(get_db), _=Depends(_STAFF_ADMIN_ROLES)):
+    return db.query(models.EmployeeAdvance).filter(
+        models.EmployeeAdvance.employee_id == employee_id
+    ).order_by(models.EmployeeAdvance.given_at.desc(), models.EmployeeAdvance.id.desc()).all()
+
+
+@router.get("/advances/totals/{employee_id}")
+def get_advance_totals(employee_id: int, db: Session = Depends(get_db), _=Depends(_STAFF_ADMIN_ROLES)):
+    return advance_totals(db, employee_id)
+
+
+@router.post("/advances", response_model=schemas.AdvanceOut)
+def create_advance(payload: schemas.AdvanceCreate, db: Session = Depends(get_db), _=Depends(_STAFF_ADMIN_ROLES)):
+    if not db.query(models.Employee.id).filter(models.Employee.id == payload.employee_id).first():
+        raise HTTPException(status_code=404, detail="Employee not found")
+    if payload.amount <= 0:
+        raise HTTPException(status_code=400, detail="Advance amount must be greater than zero")
+    data = payload.model_dump()
+    data["given_at"] = data.get("given_at") or hotel_now()
+    advance = models.EmployeeAdvance(**data)
+    db.add(advance)
+    db.commit()
+    db.refresh(advance)
+    return advance
+
+
+@router.put("/advances/{advance_id}", response_model=schemas.AdvanceOut)
+def update_advance(advance_id: int, payload: schemas.AdvanceUpdate, db: Session = Depends(get_db), _=Depends(_STAFF_ADMIN_ROLES)):
+    advance = _advance_or_404(db, advance_id)
+    data = payload.model_dump(exclude_unset=True)
+    if "amount" in data:
+        if data["amount"] is None or data["amount"] <= 0:
+            raise HTTPException(status_code=400, detail="Advance amount must be greater than zero")
+        pending = advance_totals(db, advance.employee_id)["pending"]
+        if pending - advance.amount + data["amount"] < -0.005:
+            raise HTTPException(status_code=400, detail="This would be less than what has already been deducted from salary")
+    for field, value in data.items():
+        if field == "given_at" and value is None:
+            continue
+        setattr(advance, field, value)
+    db.commit()
+    db.refresh(advance)
+    return advance
+
+
+@router.delete("/advances/{advance_id}")
+def delete_advance(advance_id: int, db: Session = Depends(get_db), _=Depends(_STAFF_ADMIN_ROLES)):
+    advance = _advance_or_404(db, advance_id)
+    if advance_totals(db, advance.employee_id)["pending"] - advance.amount < -0.005:
+        raise HTTPException(status_code=400, detail="Part of this advance is already deducted from salary. Edit that salary payment first.")
+    db.delete(advance)
     db.commit()
     return {"ok": True}
 

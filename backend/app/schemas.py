@@ -505,6 +505,31 @@ class SalaryPaymentOut(BaseModel):
     paid_at: datetime
 
 
+class AdvanceCreate(BaseModel):
+    employee_id: int
+    amount: float
+    mode: Optional[str] = None
+    note: Optional[str] = None
+    given_at: Optional[datetime] = None
+
+
+class AdvanceUpdate(BaseModel):
+    amount: Optional[float] = None
+    mode: Optional[str] = None
+    note: Optional[str] = None
+    given_at: Optional[datetime] = None
+
+
+class AdvanceOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    employee_id: int
+    amount: float
+    mode: Optional[str] = None
+    note: Optional[str] = None
+    given_at: datetime
+
+
 # ---------- Housekeeping ----------
 
 class ChecklistItem(BaseModel):
@@ -909,6 +934,7 @@ class EmployeePayroll(BaseModel):
     hours_worked_total: float = 0
     calculated_amount: float = 0
     balance: float = 0
+    advance_pending: float = 0
 
 
 class PayrollReport(BaseModel):
